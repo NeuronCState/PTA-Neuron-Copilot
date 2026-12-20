@@ -1,0 +1,441 @@
+/* ================ Hero Signature Live Demo ================ */
+.hero-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  perspective: 1400px;
+}
+
+.demo-tilt {
+  position: relative;
+  width: 100%;
+  max-width: 600px;
+  min-height: 440px;
+  padding-right: 48px;
+  padding-bottom: 24px;
+  transform-style: preserve-3d;
+  transition: transform 280ms var(--ease-out);
+  will-change: transform;
+}
+
+/* Faux PTA browser card */
+.pta-window {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  box-shadow: var(--shadow-window);
+  overflow: hidden;
+  width: 100%;
+}
+
+.pta-chrome {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--paper-alt);
+  border-bottom: 1px solid var(--line);
+}
+
+.url-pill {
+  flex: 1;
+  min-width: 0;
+  max-width: 240px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pta-body {
+  padding: 18px 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pta-head-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 0.03em;
+}
+
+.pta-q {
+  padding: 12px 13px;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  transition: border-color 280ms var(--ease-out), background-color 280ms var(--ease-out);
+}
+
+.pta-q.is-scanning {
+  border-color: var(--line-strong);
+  background: var(--surface);
+}
+
+.pta-q.is-answered {
+  border-color: rgba(34, 197, 94, 0.35);
+}
+
+.pta-q-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  margin-bottom: 9px;
+  padding-right: 110px;
+}
+
+.q-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--chip-bg);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.pta-opts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding-right: 110px;
+}
+
+.pta-opt {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 11.5px;
+  color: var(--ink-2);
+  transition: border-color 240ms var(--ease-out), background-color 240ms var(--ease-out), color 240ms var(--ease-out);
+}
+
+.opt-key {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.pta-opt.is-picked {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.pta-opt.is-picked .opt-key {
+  color: var(--signal-text);
+}
+
+/* Floating PNC Panel (mirrors real UI screenshots) */
+.pnc-panel {
+  position: absolute;
+  right: 0;
+  top: 26px;
+  width: 248px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--line-strong);
+  border-radius: 22px;
+  padding: 15px 15px 14px;
+  box-shadow: var(--shadow-float);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transform: translateZ(24px);
+}
+
+.pnc-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pnc-panel-name {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+
+.pnc-panel-model {
+  font-size: 10px;
+  color: var(--muted);
+  margin-top: 2px;
+  font-family: var(--font-mono);
+}
+
+.pnc-panel-icons {
+  display: flex;
+  gap: 4px;
+}
+
+.pnc-mini-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+
+.pnc-status-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 11px;
+  border-radius: 13px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+
+.pnc-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex-shrink: 0;
+  transition: background-color 220ms var(--ease-out), box-shadow 220ms var(--ease-out);
+}
+
+.pnc-status-dot.is-active {
+  background: var(--signal);
+  box-shadow: 0 0 0 4px var(--signal-soft);
+  animation: pulse-dot 1.4s ease-in-out infinite;
+}
+
+.pnc-status-dot.is-done {
+  background: var(--signal);
+  box-shadow: 0 0 0 3px var(--signal-soft);
+  animation: none;
+}
+
+@keyframes pulse-dot {
+  0%, 100% { box-shadow: 0 0 0 3px var(--signal-soft); }
+  50% { box-shadow: 0 0 0 6px rgba(34, 197, 94, 0.04); }
+}
+
+.pnc-status-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.pnc-status-title {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.pnc-status-sub {
+  font-size: 10px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.pnc-test-chip {
+  font-size: 10px;
+  color: var(--muted);
+  padding: 3px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.pnc-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.pnc-progress-count {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pnc-progress-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--chip-bg);
+  overflow: hidden;
+  margin-top: -5px;
+}
+
+.pnc-progress-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--ink);
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 380ms var(--ease-out), background-color 240ms var(--ease-out);
+}
+
+.pnc-progress-fill.is-done {
+  background: var(--signal);
+}
+
+.pnc-pill-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.pnc-ghost-pill {
+  text-align: center;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--ink-2);
+  padding: 6px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+
+.pnc-start-btn {
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 9px 12px;
+  border-radius: 999px;
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+  transition: transform 160ms var(--ease-out), opacity 160ms var(--ease-out);
+}
+
+.pnc-start-btn.is-pressed {
+  transform: scale(0.95);
+  opacity: 0.86;
+}
+
+.pnc-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding-top: 2px;
+  border-top: 1px solid var(--line);
+}
+
+.pnc-log-meta {
+  font-family: var(--font-mono);
+  font-weight: 400;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pnc-logs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-height: 76px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.pnc-logs li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  animation: log-in 260ms var(--ease-out) both;
+}
+
+.pnc-logs li::before {
+  content: "";
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex-shrink: 0;
+}
+
+.pnc-logs li.is-ok {
+  color: var(--signal-text);
+}
+
+.pnc-logs li.is-ok::before {
+  background: var(--signal);
+}
+
+@keyframes log-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.demo-caption {
+  margin: 10px 0 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+  text-align: center;
+}
+
+/* Mobile / Tablet layout for demo */
+@media (max-width: 640px) {
+  .demo-tilt {
+    padding-right: 0;
+    padding-bottom: 0;
+    min-height: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .pta-q-title,
+  .pta-opts {
+    padding-right: 0;
+  }
+  .pnc-panel {
+    position: relative;
+    top: auto;
+    right: auto;
+    width: 100%;
+    transform: none;
+  }
+  .demo-caption {
+    margin-top: 14px;
+  }
+}
+
+@media (max-width: 400px) {
+  .pta-opts {
+    grid-template-columns: 1fr;
+  }
+}
