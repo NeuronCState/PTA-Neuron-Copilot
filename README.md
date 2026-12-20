@@ -1,15 +1,33 @@
 # PTA Neuron Copilot
 
-**PNC · 2.1.1**：面向[拼题 A（PTA）](https://pintia.cn/) 的 AI 辅助答题脚本，支持多模型、小题并发、解析辅助、班级题集管理与本地缓存。可选安装 **PNC Helper · 1.0.0**，接收题集截止提醒。
+**PNC · 2.2.0**：面向[拼题 A（PTA）](https://pintia.cn/) 的 AI 辅助答题脚本，支持多模型、小题并发、编程/函数/SQL 大题自动评测与重试、解析辅助、班级题集管理与本地缓存。可选安装 **PNC Helper · 1.0.0**，接收题集截止提醒。
 
-[安装 PNC 2.1.1](https://raw.githubusercontent.com/NeuronCState/PTA-Neuron-Copilot/main/PNC.user.js) · [安装 Helper 1.0.0](https://raw.githubusercontent.com/NeuronCState/PTA-Neuron-Copilot/main/PNC%20Helper.user.js) · [脚本猫发布页](https://scriptcat.org/zh-CN/script-show-page/7287) · [项目主页](https://neuroncstate.github.io/PTA-Neuron-Copilot/) · [使用指南](https://neuroncstate.github.io/PTA-Neuron-Copilot/guide.html) · [反馈问题](https://github.com/NeuronCState/PTA-Neuron-Copilot/issues)
+[安装 PNC 2.2.0](https://raw.githubusercontent.com/NeuronCState/PTA-Neuron-Copilot/main/PNC.user.js) · [2.2.0 独立版本文件](https://raw.githubusercontent.com/NeuronCState/PTA-Neuron-Copilot/main/PTA%20Neuron%20Copilot-2.2.0.user.js) · [安装 Helper 1.0.0](https://raw.githubusercontent.com/NeuronCState/PTA-Neuron-Copilot/main/PNC%20Helper.user.js) · [脚本猫发布页](https://scriptcat.org/zh-CN/script-show-page/7287) · [项目主页](https://neuroncstate.github.io/PTA-Neuron-Copilot/) · [使用指南](https://neuroncstate.github.io/PTA-Neuron-Copilot/guide.html) · [反馈问题](https://github.com/NeuronCState/PTA-Neuron-Copilot/issues)
 
 需要 [脚本猫](https://docs.scriptcat.org/) 或 [Tampermonkey](https://www.tampermonkey.net/) 用户脚本管理器。PNC 仅运行于 `https://pintia.cn/*`；Helper 在普通 HTTP/HTTPS 顶层网页运行，以便离开 PTA 后仍能根据缓存检查截止时间。脚本猫发布页由维护者单独更新，请核对页面上的版本号。
 
-## 2.1.1 更新
+## 它能干什么
 
-- 修复填空题中嵌入代码块的输入框被漏识别，支持同题多个空和 textarea，避免误填代码编辑器的搜索框。
-- 保持正式版开发者选项隐藏；不改变 Helper、API Key、缓存及配对设置。
+- **覆盖常见 PTA 题型**：支持判断题、单选题、多选题、填空题、程序填空题（含嵌入式代码框填空）、函数题、编程题、**SQL 编程题（`type/10`）**。
+- **多语言与编译器自动同步**：支持自动检测或手动指定 `C`、`C++`、`Python`、`Java`、`Pascal`、`SQL`，自动切换 PTA 编译器并在切换前保留“切换前代码”内存快照。
+- **编程 / 函数 / SQL 大题全流程辅助**：
+  - 在编程、函数、SQL 题的**待进入列表页**点击开始后，自动进入第一题并等待题干和编辑器加载完成；
+  - 自动提取题干、样例以及数据库/评测要求（如 `MySQL`、严格对比顺序与数据等）；
+  - 提交等待评测期间，**每 2 秒自动点击提交结果弹窗内的“刷新”按钮**（非网页整页刷新），并直接按弹窗 DOM 位置识别所有评测状态与得分；
+  - 未满分时自动展开测试点报错详情（`#pat-down`），连同得分、状态和上次提交代码一并回传给 AI 重试（最多 2 次）；
+  - 两次尝试均未满分，或单次 AI 请求超时（120 秒）时，自动跳过本题并继续下一题。
+- **客观题并发与作答辅助模式**：同页小题支持 1–10 并发请求与本页统一保存；支持**跳过已作答**、**连续答题**（自动翻页与切换题型）、**作答辅助模式**（仅在页面内展示思路、关键语句或参考解析，不自动写入/提交），以及本地 AI 解答缓存和浅色/深色主题。
+- **多模型供应商接入**：支持 DeepSeek、小米 MiMo、OpenCode Zen 与本地 OpenCode Free（`127.0.0.1:8788`），可自由调整思考强度、Max Token 和图片发送开关。
+- **班级题集与截止提醒**：在 PTA 首页统一查看班级题集作答进度、得分与截止倒计时，可选搭配 **PNC Helper · 1.0.0** 在离开 PTA 后接收截止提醒。
+
+## 2.2.0 更新
+
+- 新增 **SQL 语言**与 **SQL 编程题（`type/10`）**支持，自动提取数据库与评测环境要求（`problemInfo`）。
+- 编程、函数、SQL 题的**待进入列表页**启动后自动进入第一题，并等待题干与可写编辑器就绪。
+- 提交等待评测期间**每 2 秒自动点击结果弹窗内的“刷新”按钮**。
+- 改为**优先按弹窗 DOM 位置读取 `状态` / `分数` 格**，自动适配 `运行时错误` 等所有 PTA 评测状态；未满分时自动展开测试点报错详情回传给 AI。
+- 两次尝试均未满分或 AI 请求超时（120 秒）时，自动跳过本题并进入下一题。
+- 加固可写代码编辑器识别与切题过渡等待，减少“未找到可写代码编辑器”的中断问题。
 
 ## 截止提醒
 
@@ -35,9 +53,9 @@
 
 ## 升级与旧版
 
-- 从 Beta 或 2.0.2 升级，请手动打开上方安装链接，核对管理器中的更新对象，不先卸载。只保留一份启用的 PNC 和一份 Helper，更新后刷新 PTA。旧测试分支不会自动切换到正式版。
+- 从 Beta 或 2.0.2 / 2.1.1 升级，请手动打开上方安装链接，核对管理器中的更新对象，不先卸载。只保留一份启用的 PNC 和一份 Helper，更新后刷新 PTA。旧测试分支不会自动切换到正式版。
 - 本版不主动清除设置、API Key、题集/答案缓存或配对。主脚本保留原名称与 namespace；不同脚本身份或管理器之间不保证自动迁移。若管理器创建了新副本，请停用旧副本并核对设置；Helper 必要时重新配对。
-- 原 `PTA Neuron Copilot-2.0.0.user.js`、`PTA Neuron Copilot-2.0.2.user.js` 及文件名含 `beta.1` 的[兼容入口](./PTA%20Auto%20Solver%20Pro-1.8.1-beta.1.user.js)本次保持 **2.0.2** 内容，不改写；新正式入口为 `PNC.user.js` 和 `PNC Helper.user.js`。
+- 原 `PTA Neuron Copilot-2.0.0.user.js`、`PTA Neuron Copilot-2.0.2.user.js` 及文件名含 `beta.1` 的[兼容入口](./PTA%20Auto%20Solver%20Pro-1.8.1-beta.1.user.js)保持原样不改写；最新正式入口为 `PNC.user.js`（同时提供独立版本文件 `PTA Neuron Copilot-2.2.0.user.js`）和 `PNC Helper.user.js`。
 - 旧脚本原样保留：[2.0.0 原版](./legacy/PTA-Neuron-Copilot-2.0.0.user.js) · [1.4.2](./PTA%20Auto%20Solver%20Pro-1.4.2.user.js) · [1.6.0](./PTA%20Auto%20Solver%20Pro-1.6.0.user.js) · [1.8.0](./PTA%20Auto%20Solver%20Pro-1.8.0.user.js) · [beta.20 完整归档](./legacy/PTA-Auto-Solver-Beta-1.8.1-beta.20.user.js)。若固定使用旧归档，请在管理器关闭该条目的自动更新。
 - 复习功能与开发者选项仍隐藏，相关后台任务暂停，不删除已有持久缓存。未保存的网页输入和代码不保证刷新恢复；升级后请先在普通练习页检查。
 

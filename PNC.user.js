@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PTA-Neuron-Copilot
 // @namespace    https://pintia.cn/
-// @version      2.1.1
+// @version      2.2.0
 // @description  面向拼题 A 的 AI 辅助答题脚本，支持多模型、小题并发、解析辅助、班级题集管理与本地缓存。
 // @author       NeuronCState
 // @match        https://pintia.cn/*
@@ -88,8 +88,8 @@ return module.exports;})();
             desc: '本地免费模型：本地代理（127.0.0.1:8788），自动发现本地 Free 模型，无需配置外网 Key。'
         }
     };
-    var LANG_NAMES = { c: 'C', cpp: 'C++', python: 'Python', java: 'Java', pascal: 'Pascal' };
-    var QUESTION_TYPES = { '1': 'judge', '2': 'choice', '3': 'multi_choice', '4': 'fill', '5': 'program_fill', '6': 'function', '7': 'programming' };
+    var LANG_NAMES = { c: 'C', cpp: 'C++', python: 'Python', java: 'Java', pascal: 'Pascal', sql: 'SQL' };
+    var QUESTION_TYPES = { '1': 'judge', '2': 'choice', '3': 'multi_choice', '4': 'fill', '5': 'program_fill', '6': 'function', '7': 'programming', '10': 'sql_programming' };
     var state = {
         running: false,
         runId: 0,
@@ -151,7 +151,7 @@ return module.exports;})();
             state.assistanceMode = saved.assistanceMode === true;
             // Migrate beta.6: an off (or malformed) toggle must remain sequential.
             state.concurrency = Object.prototype.hasOwnProperty.call(saved, 'concurrentEnabled') && saved.concurrentEnabled !== true ? 1 : normalizeConcurrency(saved.concurrency);
-            state.language = ['auto', 'c', 'cpp', 'python', 'java', 'pascal'].indexOf(saved.language) >= 0 ? saved.language : 'auto';
+            state.language = ['auto', 'c', 'cpp', 'python', 'java', 'pascal', 'sql'].indexOf(saved.language) >= 0 ? saved.language : 'auto';
             state.theme = saved.theme === 'dark' ? 'dark' : 'light';
             return;
         }
@@ -326,11 +326,23 @@ return module.exports;})();
     }
 
     function editableEditor(preferEmpty) {
-        var editors = queryAll('.cm-editor');
-        for (var i = 0; i < editors.length; i++) {
-            var parentText = String((editors[i].parentElement && editors[i].parentElement.className) || '');
-            if (/readonly|readOnly/i.test(parentText)) continue;
-            if (!preferEmpty || editorEmpty(editors[i])) return editors[i];
+        var candidates = queryAll('.cm-editor').filter(function (editor) {
+            if (!editor) return false;
+            if (typeof editor.closest === 'function' && editor.closest('#pta-root, [role="dialog"], .pc-modal-container, .rendered-markdown')) return false;
+            var parentText = String((editor.parentElement && editor.parentElement.className) || '');
+            if (/readonly|readOnly/i.test(parentText)) return false;
+            var content = typeof editor.querySelector === 'function' ? editor.querySelector('.cm-content') : null;
+            if (content && typeof content.getAttribute === 'function' && content.getAttribute('contenteditable') === 'false') return false;
+            if (typeof editor.getClientRects === 'function' && !editor.getClientRects().length) return false;
+            return true;
+        });
+        candidates.sort(function (a, b) {
+            var aInForm = typeof a.closest === 'function' && !!a.closest('[class*="CodingProblemAnswerForm"], form') ? 0 : 1;
+            var bInForm = typeof b.closest === 'function' && !!b.closest('[class*="CodingProblemAnswerForm"], form') ? 0 : 1;
+            return aInForm - bInForm;
+        });
+        for (var i = 0; i < candidates.length; i++) {
+            if (!preferEmpty || editorEmpty(candidates[i])) return candidates[i];
         }
         return null;
     }
@@ -375,7 +387,27 @@ return module.exports;})();
     function detectType() {
         var match = location.pathname.match(/\/exam\/problems\/type\/(\d+)/);
         if (match) return QUESTION_TYPES[match[1]] || 'unknown';
+        if (typeof document.querySelector === 'function') {
+            var activeLink = document.querySelector('a.active[href*="/exam/problems/type/"]');
+            if (activeLink) {
+                var activeHref = activeLink.href || (typeof activeLink.getAttribute === 'function' ? activeLink.getAttribute('href') : '') || '';
+                var activeMatch = String(activeHref).match(/\/exam\/problems\/type\/(\d+)/);
+                if (activeMatch && QUESTION_TYPES[activeMatch[1]]) return QUESTION_TYPES[activeMatch[1]];
+            }
+        }
+        if (typeof document.getElementById === 'function') {
+            var tabMap = [
+                ['tab-SQL_PROGRAMMING', 'sql_programming'],
+                ['tab-PROGRAMMING', 'programming'],
+                ['tab-CODE_COMPLETION', 'function']
+            ];
+            for (var i = 0; i < tabMap.length; i++) {
+                var tab = document.getElementById(tabMap[i][0]);
+                if (tab && tab.classList && tab.classList.contains('active')) return tabMap[i][1];
+            }
+        }
         var body = textOf(document.body);
+        if (/SQL编程题/i.test(body) && queryAll('.cm-editor').length) return 'sql_programming';
         if (/程序设计|编程题/.test(body) && queryAll('.cm-editor').length) return 'programming';
         return 'unknown';
     }
@@ -384,12 +416,16 @@ return module.exports;})();
         // Code is strongest evidence. Course names live in the overview link,
         // not necessarily document.title; do not scan unrelated option text.
         var value = String(code || '').toLowerCase();
+        if (/\b(?:select\b[\s\S]*\bfrom|create\s+table|insert\s+into|update\s+\w+\s+set|delete\s+from|alter\s+table|drop\s+table)\b/i.test(value)) return 'sql';
         if (/public\s+class|system\.out|import\s+java\./.test(value)) return 'java';
         if (/def\s+\w+\s*\(|print\s*\(|import\s+\w+|__name__/.test(value)) return 'python';
         if (/cout|cin|iostream|std::|vector\s*</.test(value)) return 'cpp';
         if (/#include\s*[<"]|printf\s*\(|scanf\s*\(/.test(value)) return 'c';
+        var sqlTab = typeof document.getElementById === 'function' ? document.getElementById('tab-SQL_PROGRAMMING') : null;
+        if (/\/exam\/problems\/type\/10(?:\/|$|\?)/.test(String(location.href || '')) || (sqlTab && sqlTab.classList && sqlTab.classList.contains('active'))) return 'sql';
         var titles = queryAll('a[href*="/exam/overview"]').map(textOf).join(' ');
         var context = (titles + ' ' + document.title + ' ' + location.href).toLowerCase();
+        if (/(^|[^a-z])(?:my|postgre)?sql(?![a-z])|sqlite|数据库/.test(context)) return 'sql';
         if (/(^|[^a-z])java(?![a-z])/.test(context)) return 'java';
         if (/(^|[^a-z])python(?![a-z])/.test(context)) return 'python';
         if (/c\+\+|\bcpp\b/.test(context)) return 'cpp';
@@ -544,6 +580,32 @@ return module.exports;})();
         return cleanText(text.slice(start, end)).slice(0, 1600);
     }
 
+    function extractProblemInfo() {
+        try {
+            var panels = queryAll('[class*="problemInfo"]').filter(function (node) {
+                return node && !(node.closest && node.closest('#pta-root'));
+            });
+            var lines = [];
+            panels.forEach(function (panel) {
+                var items = queryAll('[class*="item_"]', panel);
+                if (!items.length && panel.children) items = Array.prototype.slice.call(panel.children);
+                items.forEach(function (item) {
+                    if (!item || !item.children || item.children.length < 2) return;
+                    var label = cleanText(textOf(item.children[0]));
+                    var valNode = item.children[1];
+                    var val = cleanText(textOf(valNode));
+                    if (!label || !val) return;
+                    var buttons = typeof valNode.querySelectorAll === 'function' ? valNode.querySelectorAll('button') : [];
+                    if (buttons.length && cleanText(Array.prototype.map.call(buttons, textOf).join(' ')) === val) return;
+                    lines.push(label + ': ' + val);
+                });
+            });
+            return lines.join('\n');
+        } catch (e) {
+            return '';
+        }
+    }
+
     function extractProgramming(problem) {
         var raw = questionText(problem);
         var ends = [/输入格式[：:]/, /输出格式[：:]/, /样例输入[：:]/, /输入样例[：:]/, /样例输出[：:]/, /输出样例[：:]/, /Sample\s+Input[：:]/i, /Sample\s+Output[：:]/i, /提示[：:]/];
@@ -562,6 +624,7 @@ return module.exports;})();
             sampleOutput: samples.found ? samples.output.join('\n\n') : sampleOutputCodes.join('\n\n') || findSection(raw, [/样例输出\s*\d*[：:]?\s*\n/, /输出样例\s*\d*[：:]?\s*\n/, /Sample\s+Output\s*\d*[：:]?\s*\n/i], ends),
             frameworkCode: frameworkCodes[0] || '',
             referenceCode: frameworkCodes.slice(1, 3).join('\n\n'),
+            problemInfo: extractProblemInfo(),
             images: queryAll('img', problem).map(function (img) { return img.currentSrc || img.src; }).filter(Boolean)
         };
         return q;
@@ -689,9 +752,11 @@ return module.exports;})();
             fill: '只输出答案；多个空用英文竖线 | 分隔，不要解释。',
             program_fill: '严格按空的顺序输出答案，用英文竖线 | 分隔，不要解释。',
             function: '只输出可直接粘贴的函数代码，不要 markdown 代码块、解释或 main。',
-            programming: '只输出完整、可运行的程序代码，不要 markdown 代码块、解释或注释。'
+            programming: '只输出完整、可运行的程序代码，不要 markdown 代码块、解释或注释。',
+            sql_programming: '只输出完整、可直接执行的 SQL 语句，不要 markdown 代码块、解释或注释。'
         }[type] || '只输出最终答案，不要解释。';
         var parts = ['【编程语言】' + language, '【题干】\n' + (data.description || '')];
+        if (data.problemInfo) parts.push('【题目环境与评测要求】\n' + data.problemInfo);
         if (data.options && data.options.length) parts.push('【选项】\n' + data.options.map(function (option) { return (option.label || '') + '. ' + option.text; }).join('\n'));
         if (data.interfaceCode) parts.push('【函数接口】\n' + data.interfaceCode);
         if (data.frameworkCode) parts.push('【代码框架】\n' + data.frameworkCode);
@@ -942,7 +1007,7 @@ return module.exports;})();
                     succeed(String(content).trim());
                 },
                 onerror: function () { fail(new Error('AI 请求失败：网络请求失败，请检查网络、脚本连接权限或 API Key')); },
-                ontimeout: function () { fail(new Error('AI 请求失败：请求超时（120 秒）')); },
+                ontimeout: function () { var err = new Error('AI 请求失败：请求超时（120 秒）'); err.code = 'AI_TIMEOUT'; fail(err); },
                 onabort: function () { fail(new Error('AI 请求失败：请求被中止')); }
             });
             if (signal && !settled) { signal.addEventListener('abort', cancel, { once: true }); if (signal.aborted) cancel(); }
@@ -1307,7 +1372,7 @@ return module.exports; } catch (unavailable) { return null; } })();
     }
     function assistanceSnapshot(group, type) {
         var problem = group.problem, data;
-        if (type === 'programming') data = extractProgramming(problem);
+        if (type === 'programming' || type === 'sql_programming') data = extractProgramming(problem);
         else if (type === 'function') data = extractFunction(problem);
         else {
             data = { description: questionText(problem) };
@@ -1333,13 +1398,13 @@ return module.exports; } catch (unavailable) { return null; } })();
             var judge = label && /^(T|F|正确|错误)\b/i.test(textOf(label));
             return !label || (type === 'judge' ? judge : !judge);
         });
-        if (type === 'programming' || type === 'function') {
+        if (type === 'programming' || type === 'sql_programming' || type === 'function') {
             var problem = queryAll('.rendered-markdown')[0];
             return problem ? [{ problem: problem, inputs: [] }] : [];
         }
         return [];
     }
-    function assistanceIsLarge(type) { return type === 'programming' || type === 'function'; }
+    function assistanceIsLarge(type) { return type === 'programming' || type === 'sql_programming' || type === 'function'; }
     function assistanceViolatesLargeRule(answer) {
         return !/[\u3400-\u9fff]/.test(answer) || /【答案】|public\s+class|\b(?:int|void)\s+main\s*\(|def\s+\w+\s*\(|\bclass\s+\w+\s*[:{]|\b\w+\s+\w+\s*\([^)]*\)\s*\{/.test(answer) ||
             /(?:^|\n)\s*(?:import\s+[\w.]+|(?:public|private|protected|static)\s+|(?:int|long|void|double|float|char|bool|boolean|String)\s+\w+\s*\(|(?:for|while|if|switch)\s*\(|return\s+\S|(?:print|printf|scanf|console\.log)\s*\(|(?:function|class)\s+\w+)/.test(answer);
@@ -1660,7 +1725,7 @@ return module.exports; } catch (unavailable) { return null; } })();
     function typeRoute(href) {
         try {
             var url = new URL(href, location.href);
-            var match = url.pathname.match(/^\/problem-sets\/([^/]+)\/exam\/problems\/type\/([1-7])\/?$/);
+            var match = url.pathname.match(/^\/problem-sets\/([^/]+)\/exam\/problems\/type\/([1-7]|10)\/?$/);
             return match ? { origin: url.origin, set: match[1], id: match[2], path: url.pathname.replace(/\/$/, ''), url: url.href } : null;
         } catch (error) { return null; }
     }
@@ -1668,7 +1733,7 @@ return module.exports; } catch (unavailable) { return null; } })();
     function nextTypeLink(visited) {
         var current = typeRoute(location.href);
         if (!current) return null;
-        var names = { '1': '判断题', '2': '单选题', '3': '多选题', '4': '填空题', '5': '程序填空题|程序填空', '6': '函数题', '7': '编程题' };
+        var names = { '1': '判断题', '2': '单选题', '3': '多选题', '4': '填空题', '5': '程序填空题|程序填空', '6': '函数题', '7': '编程题', '10': 'SQL编程题|SQL 编程题' };
         var seen = {}, links = [];
         queryAll('a[href]').forEach(function (link) {
             var route = typeRoute(link.href || link.getAttribute('href'));
@@ -1693,7 +1758,12 @@ return module.exports; } catch (unavailable) { return null; } })();
         if (type === 'judge' || type === 'choice' || type === 'multi_choice') nodes = collectGroups().map(function (group) { return group.problem; });
         else if (type === 'fill') nodes = groupFillInputs().map(function (group) { return group.problem; });
         else if (type === 'program_fill') nodes = groupProgramFills().map(function (group) { return group.problem; });
-        else nodes = queryAll('.rendered-markdown').filter(function (node) { return !(node.closest && node.closest('#pta-root')); });
+        else {
+            nodes = queryAll('.rendered-markdown').filter(function (node) { return !(node.closest && node.closest('#pta-root')); });
+            if (!nodes.length && (type === 'function' || type === 'programming' || type === 'sql_programming')) {
+                nodes = queryAll('table[class*="DataTable"] tbody tr').filter(function (node) { return !(node.closest && node.closest('#pta-root')); });
+            }
+        }
         nodes = nodes.filter(function (node) { return node && !(node.closest && node.closest('#pta-root')); });
         return { nodes: nodes, text: nodes.map(textOf).join('\n') };
     }
@@ -1838,7 +1908,7 @@ return module.exports; } catch (unavailable) { return null; } })();
         // Match only this route's question type. The sidebar lists all types;
         // an unscoped search can show the function section's 0/1 on a 41-item
         // choice page. These counters count questions, never individual blanks.
-        var names = { '1': '判断题', '2': '单选题', '3': '多选题', '4': '填空题', '5': '程序填空题|程序填空', '6': '函数题', '7': '编程题' };
+        var names = { '1': '判断题', '2': '单选题', '3': '多选题', '4': '填空题', '5': '程序填空题|程序填空', '6': '函数题', '7': '编程题', '10': 'SQL编程题|SQL 编程题' };
         var name = typeMatch && names[typeMatch[1]];
         if (!name) return null;
         var pattern = new RegExp('(?:^|\\s)(?:' + name + ')\\s*(\\d+)\\s*/\\s*(\\d+)(?:\\s|$)');
@@ -1880,18 +1950,65 @@ return module.exports; } catch (unavailable) { return null; } })();
         return container ? textOf(container) : '';
     }
 
+    function readSubmissionSummaryFromDOM(container) {
+        if (!container || typeof queryAll !== 'function') return null;
+        var cells = queryAll('.grid > div, [class*="space-y-1"]', container);
+        var status = '';
+        var scoreText = '';
+        for (var i = 0; i < cells.length; i++) {
+            var cell = cells[i];
+            if (!cell || !cell.children || cell.children.length < 2) continue;
+            var label = String(textOf(cell.children[0]) || '').trim();
+            var value = String(textOf(cell.children[1]) || '').trim();
+            if (/^状态$/.test(label)) status = value;
+            else if (/^(?:分数|得分)$/.test(label)) scoreText = value;
+        }
+        if (!status && !scoreText) return null;
+        var pendingRe = /(?:等待|排队|评测中|判题中|编译中|运行中|提交中|正在评测|正在判题|正在编译|正在运行|Pending|Queuing|Judging|Compiling|Running|Processing)/i;
+        if (!status || status === '-' || pendingRe.test(status)) return { pending: true };
+        var scoreMatch = scoreText.match(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/);
+        var score, total;
+        if (scoreMatch) {
+            score = Number(scoreMatch[1]);
+            total = Number(scoreMatch[2]);
+        } else {
+            var dashMatch = scoreText.match(/-\s*\/\s*(\d+(?:\.\d+)?)/);
+            if (!dashMatch) return null;
+            score = 0;
+            total = Number(dashMatch[1]);
+        }
+        var fullText = String(textOf(container) || '');
+        var feedback = (fullText.split('提交代码')[0].trim() || fullText).slice(0, 8000);
+        return { score: score, total: total, status: status, feedback: feedback };
+    }
+
     function parseSubmissionScore(text) {
         if (!/提交结果/.test(text)) return null;
         // Submitted source may contain words such as Running or 等待; it is not judge state.
         var judgeText = text.split('提交代码')[0];
         // A displayed 0 is often a placeholder while the judge is still running.
-        if (/等待|排队|评测中|判题中|编译中|运行中|提交中|Pending|Queuing|Judging|Compiling|Running/i.test(judgeText)) return null;
-        if (!/答案正确|答案错误|部分正确|编译错误|运行错误|运行超时|内存超限|输出超限|格式错误|非零返回|段错误|浮点错误|评测完成|判题完成|Accepted|Wrong Answer|Compile Error|Compilation Error|Runtime Error|Time Limit Exceeded|Memory Limit Exceeded|Output Limit Exceeded|Presentation Error/i.test(judgeText)) return null;
+        if (/(?:等待|排队|评测中|判题中|编译中|运行中|提交中|正在评测|正在判题|正在编译|正在运行|Pending|Queuing|Judging|Compiling|Running|Processing)/i.test(judgeText)) return null;
+        var verdictPattern = /(答案正确|部分正确|答案错误|格式错误|编译错误|运行时错误|运行错误|非零返回|段错误|浮点错误|多种错误|运行超时|内存超限|输出超限|内部错误|评测完成|判题完成|Accepted|Partially Correct|Wrong Answer|Presentation Error|Compile Error|Compilation Error|Runtime Error|Time Limit Exceeded|Memory Limit Exceeded|Output Limit Exceeded|Internal Error)/i;
+        var verdictMatch = judgeText.match(verdictPattern) || judgeText.match(/(错误|超时|超限|失败|Error|Exceeded|Failed)/i);
+        if (!verdictMatch) return null;
+        var status = verdictMatch[1].trim();
         var match = judgeText.match(/(?:分数|得分)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/);
-        return match ? { score: Number(match[1]), total: Number(match[2]), feedback: text.slice(0, 8000) } : null;
+        if (match) return { score: Number(match[1]), total: Number(match[2]), status: status, feedback: (judgeText.trim() || text).slice(0, 8000) };
+        var dashMatch = judgeText.match(/(?:分数|得分)\s*[:：]?\s*-\s*\/\s*(\d+(?:\.\d+)?)/);
+        return dashMatch ? { score: 0, total: Number(dashMatch[1]), status: status, feedback: (judgeText.trim() || text).slice(0, 8000) } : null;
     }
 
-    function readSubmissionScore() { return parseSubmissionScore(submissionSnapshot()); }
+    function readSubmissionScore() {
+        if (typeof submissionResultContainer === 'function' && typeof readSubmissionSummaryFromDOM === 'function') {
+            var container = submissionResultContainer();
+            if (container) {
+                var domResult = readSubmissionSummaryFromDOM(container);
+                if (domResult && domResult.pending) return null;
+                if (domResult && domResult.total !== undefined) return domResult;
+            }
+        }
+        return parseSubmissionScore(submissionSnapshot());
+    }
 
     function closeSubmissionResult() {
         var container = submissionResultContainer();
@@ -1903,6 +2020,45 @@ return module.exports; } catch (unavailable) { return null; } })();
             close.click(); return true;
         }
         return false;
+    }
+
+    function expandSubmissionErrorDetails() {
+        if (typeof submissionResultContainer !== 'function' || typeof queryAll !== 'function') return false;
+        var container = submissionResultContainer();
+        if (!container) return false;
+        var controls = queryAll('table [role="button"], table button', container).filter(function (el) {
+            if (!el || el.disabled) return false;
+            if (typeof el.getAttribute === 'function' && el.getAttribute('aria-disabled') === 'true') return false;
+            if (typeof el.getClientRects === 'function' && !el.getClientRects().length) return false;
+            if (typeof el.querySelector !== 'function') return false;
+            var use = el.querySelector('use');
+            if (!use || typeof use.getAttribute !== 'function') return false;
+            var href = String(use.getAttribute('xlink:href') || use.getAttribute('href') || '');
+            return /down/i.test(href);
+        });
+        var clicked = 0;
+        controls.slice(0, 5).forEach(function (el) {
+            if (typeof el.click === 'function') {
+                el.click();
+                clicked++;
+            }
+        });
+        return clicked > 0;
+    }
+
+    function refreshSubmissionResultButton(container) {
+        if (!container || typeof queryAll !== 'function') return null;
+        var candidates = queryAll('button, [role="button"], a', container);
+        return candidates.find(function (el) {
+            if (!el || el.disabled) return false;
+            if (typeof el.getAttribute === 'function' && el.getAttribute('aria-disabled') === 'true') return false;
+            if (typeof el.getClientRects === 'function' && !el.getClientRects().length) return false;
+            var rawLabel = typeof textOf === 'function' ? textOf(el) : '';
+            var label = typeof cleanText === 'function' ? cleanText(rawLabel) : String(rawLabel || '').trim();
+            var hint = typeof el.getAttribute === 'function' ? ((el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '')).trim() : '';
+            if (/^(?:刷新|重新获取|刷新结果|refresh)$/i.test(label)) return true;
+            return /刷新|refresh/i.test(hint) && !/关闭|确认|返回|close|cancel/i.test(label + ' ' + hint);
+        }) || null;
     }
 
     async function waitForSubmitButton(timeout) {
@@ -1918,12 +2074,34 @@ return module.exports; } catch (unavailable) { return null; } })();
     async function waitForSubmissionScore(timeout, previousResult) {
         var deadline = Date.now() + (timeout || 45000);
         var sawPending = false;
+        var lastRefreshAt = Date.now();
         while (Date.now() < deadline && state.running) {
             var snapshot = submissionSnapshot();
-            if (/等待|排队|评测中|判题中|编译中|运行中|提交中|Pending|Queuing|Judging|Compiling|Running/i.test(snapshot.split('提交代码')[0])) sawPending = true;
-            var score = parseSubmissionScore(snapshot);
+            if (/(?:等待|排队|评测中|判题中|编译中|运行中|提交中|正在评测|正在判题|正在编译|正在运行|Pending|Queuing|Judging|Compiling|Running|Processing)/i.test(snapshot.split('提交代码')[0])) sawPending = true;
+            var container = typeof submissionResultContainer === 'function' ? submissionResultContainer() : null;
+            var score = null;
+            if (container && typeof readSubmissionSummaryFromDOM === 'function') {
+                var domResult = readSubmissionSummaryFromDOM(container);
+                if (domResult && domResult.pending) {
+                    sawPending = true;
+                    score = null;
+                } else if (domResult && domResult.total !== undefined) {
+                    score = domResult;
+                } else {
+                    score = parseSubmissionScore(snapshot);
+                }
+            } else {
+                score = parseSubmissionScore(snapshot);
+            }
             // Do not reopen “last submission”: it can still refer to an older run.
             if (score && (sawPending || snapshot !== previousResult)) return score;
+            if (Date.now() - lastRefreshAt >= 2000 && container && typeof refreshSubmissionResultButton === 'function') {
+                var refreshBtn = refreshSubmissionResultButton(container);
+                if (refreshBtn && typeof refreshBtn.click === 'function') {
+                    refreshBtn.click();
+                    lastRefreshAt = Date.now();
+                }
+            }
             await sleep(500);
         }
         return null;
@@ -2218,12 +2396,14 @@ return module.exports; } catch (unavailable) { return null; } })();
         if (/(^|[^a-z])java(?![a-z])/i.test(text)) return 'java';
         if (/(^|[^a-z])python(?![a-z])/i.test(text)) return 'python';
         if (/pascal|delphi/i.test(text)) return 'pascal';
+        if (/(^|[^a-z])(?:my|postgre|t-?|pl\/?)?sql(?![a-z])|sqlite/i.test(text)) return 'sql';
         if (/(^|[^a-z])c(?:\d{2})?(?![a-z+])/i.test(text)) return 'c';
         return '';
     }
 
     function requiredCompilerLanguage(question) {
         if (state.language && state.language !== 'auto') return state.language;
+        if (/\/exam\/problems\/type\/10(?:\/|$)/.test(String(location && location.pathname || ''))) return 'sql';
         var titles = queryAll('a[href*="/exam/overview"]').map(textOf).join(' ');
         var course = compilerLanguage(titles) || compilerLanguage(document.title);
         if (course) return course;
@@ -2233,6 +2413,8 @@ return module.exports; } catch (unavailable) { return null; } })();
         if (/def\s+\w+\s*\(|__name__|import\s+\w+/.test(code)) return 'python';
         if (/cout|cin|iostream|std::|vector\s*</.test(code)) return 'cpp';
         if (/#include\s*[<"]|printf\s*\(|scanf\s*\(/.test(code)) return 'c';
+        if (/\b(?:select\b[\s\S]*\bfrom|create\s+table|insert\s+into|update\s+\w+\s+set|delete\s+from|alter\s+table)\b/i.test(code)) return 'sql';
+        if (/数据库/.test(titles + ' ' + document.title)) return 'sql';
         return '';
     }
 
@@ -2341,12 +2523,20 @@ return module.exports; } catch (unavailable) { return null; } })();
     async function submitCode(type) {
         var runId = state.runId, pageURL = location.href, revision = state.routeRevision;
         var current = function () { return state.running && state.runId === runId && location.href === pageURL && state.routeRevision === revision; };
-        var problem = queryAll('.rendered-markdown')[0] || document.querySelector('section');
+        var problem = queryAll('.rendered-markdown')[0] || (typeof document.querySelector === 'function' ? document.querySelector('section') : null);
+        if (!problem) {
+            var problemDeadline = Date.now() + 8000;
+            while (!problem && Date.now() < problemDeadline && current()) {
+                await sleep(250);
+                problem = queryAll('.rendered-markdown')[0] || (typeof document.querySelector === 'function' ? document.querySelector('section') : null);
+            }
+        }
         if (!problem) return { processed: 0, fullScore: false };
         setQuestionProgress('读取题目', 1, 1);
         var previousResult = submissionSnapshot();
         closeSubmissionResult();
-        var question = type === 'programming' ? extractProgramming(problem) : extractFunction(problem);
+        var isProgrammingLike = type === 'programming' || type === 'sql_programming';
+        var question = isProgrammingLike ? extractProgramming(problem) : extractFunction(problem);
         var attempts = 0;
         var lastFeedback = '';
         var lastSubmittedCode = '';
@@ -2354,7 +2544,18 @@ return module.exports; } catch (unavailable) { return null; } })();
 
         while (attempts < 2 && current()) {
             setQuestionProgress(attempts ? '第 2 次生成答案' : '生成答案', 1, 1);
-            if (!editor || !document.documentElement.contains(editor)) editor = editableEditor(attempts === 0 && isSkipAnswered());
+            if (!editor || !document.documentElement.contains(editor)) {
+                var preferEmpty = attempts === 0 && isSkipAnswered();
+                editor = editableEditor(preferEmpty);
+                if (!editor && !(preferEmpty && editableEditor(false))) {
+                    var editorDeadline = Date.now() + 8000;
+                    while (Date.now() < editorDeadline && current()) {
+                        await sleep(250);
+                        editor = editableEditor(preferEmpty);
+                        if (editor || (preferEmpty && editableEditor(false))) break;
+                    }
+                }
+            }
             if (!editor) {
                 if (attempts === 0 && isSkipAnswered() && editableEditor(false)) { setQuestionProgress('已跳过', 1, 1); log('当前题已有答案，已跳过', 'info'); return { processed: 0, fullScore: false, skipped: true }; }
                 log('未找到可写代码编辑器', 'warning');
@@ -2365,7 +2566,7 @@ return module.exports; } catch (unavailable) { return null; } })();
             editor = compiler.editor;
             if (attempts === 0 && isSkipAnswered() && !editorEmpty(editor)) { log('目标语言已有答案，已跳过', 'info'); return { processed: 0, fullScore: false, skipped: true }; }
             problem = queryAll('.rendered-markdown')[0] || problem;
-            question = type === 'programming' ? extractProgramming(problem) : extractFunction(problem);
+            question = isProgrammingLike ? extractProgramming(problem) : extractFunction(problem);
             var code = getEditorDoc(editor);
             var questionSignature = questionText(problem);
             var solveData = {
@@ -2374,6 +2575,7 @@ return module.exports; } catch (unavailable) { return null; } })();
                 supportCode: question.supportCode,
                 frameworkCode: question.frameworkCode,
                 referenceCode: question.referenceCode,
+                problemInfo: question.problemInfo,
                 input: question.input, output: question.output, sampleInput: question.sampleInput, sampleOutput: question.sampleOutput,
                 images: question.images || problemImages(problem), language: compiler.language
             };
@@ -2382,7 +2584,17 @@ return module.exports; } catch (unavailable) { return null; } })();
             var codeCacheGeneration = aiCacheGeneration;
             var codeCacheKey = aiCacheKey('answer', type, solveData, problem);
             var answer = aiCacheRead(codeCacheKey, aiCacheBypassRun || attempts > 0);
-            if (answer === null) answer = await solveOne(type, solveData);
+            if (answer === null) {
+                try {
+                    answer = await solveOne(type, solveData);
+                } catch (err) {
+                    if (err && (err.code === 'AI_TIMEOUT' || /请求超时|timeout/i.test(String(err.message || '')))) {
+                        log((err.message || 'AI 请求失败：请求超时（120 秒）') + '，已自动跳过本题，继续下一题', 'warning');
+                        return { processed: 0, fullScore: false, skipAfterTimeout: true };
+                    }
+                    throw err;
+                }
+            }
             if (!current()) return { processed: 0, fullScore: false };
             if (!document.documentElement.contains(problem) || questionText(problem) !== questionSignature || !compilerStillMatches(editor, compiler.language) || getEditorDoc(editor) !== code) throw new Error('模型生成期间编译器或代码发生变化，已停止，未覆盖当前答案');
             if (!writeEditor(editor, normalizeAnswer(answer, true))) { log('代码已复制，请在编辑器中手动粘贴', 'warning'); return { processed: 0, fullScore: false }; }
@@ -2406,7 +2618,14 @@ return module.exports; } catch (unavailable) { return null; } })();
             if (!result) { log('等待评分超时，未自动重复提交', 'warning'); return { processed: 1, fullScore: false }; }
 
             var fullScore = result.total > 0 && result.score >= result.total;
-            log('本题得分 ' + result.score + ' / ' + result.total + (fullScore ? '，满分' : '，未满分'), fullScore ? 'success' : 'warning');
+            var statusNote = result.status ? '（' + result.status + '）' : '';
+            log('本题得分 ' + result.score + ' / ' + result.total + statusNote + (fullScore ? '，满分' : '，未满分'), fullScore ? 'success' : 'warning');
+            var expandedFeedback = '';
+            if (!fullScore && typeof expandSubmissionErrorDetails === 'function' && expandSubmissionErrorDetails()) {
+                await sleep(350);
+                var expanded = submissionSnapshot();
+                expandedFeedback = expanded ? expanded.split('提交代码')[0].trim().slice(0, 8000) : '';
+            }
             previousResult = submissionSnapshot();
             closeSubmissionResult();
             if (fullScore) {
@@ -2416,7 +2635,7 @@ return module.exports; } catch (unavailable) { return null; } })();
                 return { processed: 1, fullScore: true };
             }
             aiCacheRemove(codeCacheKey);
-            lastFeedback = '实际得分：' + result.score + ' / ' + result.total + '\n' + (result.feedback || '未能读取可见的检查点详情，请勿假设具体失败输入。');
+            lastFeedback = (result.status ? '评测状态：' + result.status + '\n' : '') + '实际得分：' + result.score + ' / ' + result.total + '\n' + (expandedFeedback || result.feedback || '未能读取可见的检查点详情，请勿假设具体失败输入。');
             attempts++;
             if (attempts < 2 && state.running) {
                 setQuestionProgress('准备重答', 1, 1);
@@ -2424,7 +2643,49 @@ return module.exports; } catch (unavailable) { return null; } })();
                 await sleep(700);
             }
         }
+        if (attempts >= 2) {
+            log('两次尝试均未获得满分，已自动跳过，继续下一题', 'warning');
+            return { processed: 1, fullScore: false, skipAfterMaxAttempts: true };
+        }
         return { processed: 1, fullScore: false };
+    }
+
+    async function enterCodeProblemFromList(runId) {
+        if (queryAll('.rendered-markdown')[0]) return true;
+        var rows = queryAll('table[class*="DataTable"] tbody tr');
+        if (!rows.length) rows = queryAll('table tbody tr');
+        rows = rows.filter(function (row) { return row && !(row.closest && row.closest('#pta-root')); });
+        if (!rows.length) return false;
+        function rowLink(row) {
+            var selectors = ['td div[id] a', 'td a', 'td div[id] button', 'td button'];
+            for (var i = 0; i < selectors.length; i++) {
+                var hits = queryAll(selectors[i], row);
+                if (hits.length) return hits[0];
+            }
+            return null;
+        }
+        function problemReady() {
+            return !!queryAll('.rendered-markdown')[0] && (typeof editableEditor !== 'function' || !!editableEditor(false));
+        }
+        var candidates = rows.filter(function (row) { return !!rowLink(row); });
+        if (!candidates.length) return false;
+        var link = rowLink(candidates[0]);
+        if (!link || typeof link.click !== 'function') return false;
+        log('当前位于待进入题目列表页，正在自动进入第一题：' + String(typeof textOf === 'function' ? textOf(link) : '').trim(), 'info');
+        link.click();
+        var deadline = Date.now() + 10000;
+        while (Date.now() < deadline && state.running && state.runId === runId) {
+            if (problemReady()) {
+                await sleep(300);
+                return true;
+            }
+            await sleep(200);
+        }
+        if (problemReady()) {
+            await sleep(300);
+            return true;
+        }
+        return false;
     }
 
     async function autoSolve() {
@@ -2438,23 +2699,38 @@ return module.exports; } catch (unavailable) { return null; } })();
         var total = 0;
         do {
             if (!state.running || state.runId !== runId) break;
+            if ((type === 'function' || type === 'programming' || type === 'sql_programming') && !/[?&]problemSetProblemId=/.test(String(location.href || '')) && !queryAll('.rendered-markdown')[0]) {
+                var entered = await enterCodeProblemFromList(runId);
+                if (!entered) { state.pageErrors = true; log('未能从题目列表进入具体题目页面，请手动点击进入第一题', 'warning'); break; }
+            }
             var pageURL = location.href, revision = state.routeRevision;
             state.pageErrors = false;
             if (type === 'judge') total += await solveJudgePage();
             else if (type === 'choice' || type === 'multi_choice') total += await solveChoicePage(type);
             else if (type === 'fill') total += await solveFillPage();
             else if (type === 'program_fill') total += await solveProgramFillPage();
-            else if (type === 'function' || type === 'programming') {
+            else if (type === 'function' || type === 'programming' || type === 'sql_programming') {
                 var codeResult = await submitCode(type);
                 if (!state.running || state.runId !== runId || location.href !== pageURL || state.routeRevision !== revision) { state.pageErrors = true; break; }
                 total += codeResult.processed;
-                if (!codeResult.fullScore && !codeResult.skipped) { state.pageErrors = true; break; }
+                if (!codeResult.fullScore && !codeResult.skipped && !codeResult.skipAfterMaxAttempts && !codeResult.skipAfterTimeout) { state.pageErrors = true; break; }
             }
             if (location.href !== pageURL || state.routeRevision !== revision) { state.pageErrors = true; break; }
             if (!state.running || state.runId !== runId || location.href !== pageURL || state.pageErrors || !isContinuous()) break;
             // Finish the current type before moving through the overview's later types.
             if (!lastPage() && goNext()) {
-                await sleep(type === 'function' || type === 'programming' ? 1200 : 900);
+                var isCodeType = type === 'function' || type === 'programming' || type === 'sql_programming';
+                await sleep(isCodeType ? 1200 : 900);
+                if (isCodeType && typeof editableEditor === 'function' && typeof queryAll === 'function' && (!queryAll('.rendered-markdown')[0] || !editableEditor(false))) {
+                    var nextDeadline = Date.now() + 6000;
+                    while (Date.now() < nextDeadline && state.running && state.runId === runId) {
+                        if (queryAll('.rendered-markdown')[0] && editableEditor(false)) {
+                            await sleep(300);
+                            break;
+                        }
+                        await sleep(250);
+                    }
+                }
                 continue;
             }
             var progress = questionProgress();
@@ -3351,7 +3627,7 @@ return module.exports; } catch (unavailable) { return null; } })();
         }
     }
     var originalReview={generation:0,setId:null,url:null,set:null,timer:null,panels:[],pending:false,statusNode:null,startedAt:0};
-    function originalReviewType(type){return {TRUE_OR_FALSE:1,MULTIPLE_CHOICE:2,MULTIPLE_CHOICE_MORE_THAN_ONE_ANSWER:3,MULTIPLE_CHOICE_MORE_THAN_ONE:3,FILL_IN_THE_BLANK:4,FILL_IN_THE_BLANKS:4,FILL_IN_THE_BLANK_FOR_PROGRAMMING:5,CODE_COMPLETION:6,PROGRAMMING:7}[type]||0;}
+    function originalReviewType(type){return {TRUE_OR_FALSE:1,MULTIPLE_CHOICE:2,MULTIPLE_CHOICE_MORE_THAN_ONE_ANSWER:3,MULTIPLE_CHOICE_MORE_THAN_ONE:3,FILL_IN_THE_BLANK:4,FILL_IN_THE_BLANKS:4,FILL_IN_THE_BLANK_FOR_PROGRAMMING:5,CODE_COMPLETION:6,PROGRAMMING:7,SQL_PROGRAMMING:10}[type]||0;}
     function originalReviewText(value){return String(value||'').replace(/\s+/g,' ').trim();}
     function originalReviewContent(value){try{return originalReviewText(renderAssistance(value).textContent);}catch(ignore){return originalReviewText(value);}}
     function originalReviewChoices(question){return (question.choices||[]).map(function(c){return typeof c==='string'?c:c&&typeof c.text==='string'?c.text:c&&typeof c.content==='string'?c.content:'';});}
@@ -3566,7 +3842,7 @@ return module.exports; } catch (unavailable) { return null; } })();
     // Invisible read-only review collection. No UI navigation or PTA writes.
     var reviewBackground={generation:0,job:null,owner:null,index:new Map(),pending:new Set(),persistenceError:'',verified:new Map(),sets:new Map(),writeQueue:Promise.resolve()};
     var REVIEW_CACHE_KEY='pta-review-questions-v1',REVIEW_INDEX_KEY='pta-review-index-v2',REVIEW_EPOCH_KEY='pta-review-clear-epoch-v2';
-    var REVIEW_TYPES=['TRUE_OR_FALSE','MULTIPLE_CHOICE','MULTIPLE_CHOICE_MORE_THAN_ONE_ANSWER','FILL_IN_THE_BLANK','FILL_IN_THE_BLANK_FOR_PROGRAMMING','CODE_COMPLETION','PROGRAMMING','MULTIPLE_FILE','SUBJECTIVE'];
+    var REVIEW_TYPES=['TRUE_OR_FALSE','MULTIPLE_CHOICE','MULTIPLE_CHOICE_MORE_THAN_ONE_ANSWER','FILL_IN_THE_BLANK','FILL_IN_THE_BLANK_FOR_PROGRAMMING','CODE_COMPLETION','PROGRAMMING','SQL_PROGRAMMING','MULTIPLE_FILE','SUBJECTIVE'];
     function reviewFailure(code){var error=new Error(code);error.reviewCode=code;return error;}
     function reviewAlive(job){if(job!==reviewBackground.job||job.generation!==reviewBackground.generation||job.controller.signal.aborted)throw reviewFailure('cancelled');if(Date.now()>job.deadline)throw reviewFailure('deadline');}
     function stopReviewBackground(){reviewBackground.generation++;if(reviewBackground.job)reviewBackground.job.controller.abort();reviewBackground.job=null;reviewBackground.owner=null;reviewBackground.index.clear();reviewBackground.verified.clear();reviewBackground.sets.clear();}
@@ -4100,7 +4376,7 @@ return module.exports; } catch (unavailable) { return null; } })();
                     <div id="pta-class-home" hidden></div>
                     <div class="pta-status"><span class="pta-status-dot" id="pta-status-dot"></span><div class="pta-status-text"><div class="pta-status-label" id="pta-status-label">准备就绪</div><div class="pta-status-sub" id="pta-status-sub">进入题目后开始</div></div><button class="pta-link-btn" id="pta-test">测试</button></div>
                     <div class="pta-progress"><div class="pta-progress-head"><strong id="pta-progress-title">等待开始</strong><span id="pta-progress-count">—</span></div><div class="pta-progress-track"><div class="pta-progress-fill" id="pta-progress-fill"></div></div></div>
-                    <div class="pta-home-language"><div class="pta-home-language-head"><span>编程语言</span><span id="pta-language-mode">自动检测</span></div><div class="pta-model-select" id="pta-language-select"><select id="pta-language" class="pta-model-native" tabindex="-1" aria-hidden="true"><option value="auto">自动检测</option><option value="c">C</option><option value="cpp">C++</option><option value="python">Python</option><option value="java">Java</option><option value="pascal">Pascal</option></select><button type="button" class="pta-select-trigger" id="pta-language-trigger" aria-haspopup="listbox" aria-expanded="false"><span class="pta-select-value" id="pta-language-value">自动检测</span><span class="pta-select-chevron" aria-hidden="true"></span></button><div class="pta-select-menu" id="pta-language-menu" role="listbox"></div></div></div>
+                    <div class="pta-home-language"><div class="pta-home-language-head"><span>编程语言</span><span id="pta-language-mode">自动检测</span></div><div class="pta-model-select" id="pta-language-select"><select id="pta-language" class="pta-model-native" tabindex="-1" aria-hidden="true"><option value="auto">自动检测</option><option value="c">C</option><option value="cpp">C++</option><option value="python">Python</option><option value="java">Java</option><option value="pascal">Pascal</option><option value="sql">SQL</option></select><button type="button" class="pta-select-trigger" id="pta-language-trigger" aria-haspopup="listbox" aria-expanded="false"><span class="pta-select-value" id="pta-language-value">自动检测</span><span class="pta-select-chevron" aria-hidden="true"></span></button><div class="pta-select-menu" id="pta-language-menu" role="listbox"></div></div></div>
                     <div class="pta-options"><label class="pta-check"><input id="pta-skip" type="checkbox" checked>跳过已作答</label><label class="pta-check"><input id="pta-continuous" type="checkbox" checked>连续答题</label><label class="pta-check"><input id="pta-assistance-mode" type="checkbox">作答辅助</label></div>
                     <button id="pta-review-exit" type="button" class="pta-link-btn" hidden>退出复习（Beta）</button>
                     <button id="pta-start" class="pta-primary">开始解题</button>
@@ -4795,7 +5071,7 @@ return module.exports; } catch (unavailable) { return null; } })();
         var typeParameters={};
         ['problem_type','question_type','type','problemType','questionType'].forEach(function(key){
             var value=u.searchParams.get(key);
-            if(/^(TRUE_OR_FALSE|MULTIPLE_CHOICE|MULTIPLE_CHOICE_MORE_THAN_ONE|MULTIPLE_CHOICE_ONE_ANSWER|MULTIPLE_CHOICE_MULTIPLE_ANSWERS|FILL_IN_THE_BLANK|FILL_IN_THE_BLANK_FOR_PROGRAMMING|CODE_COMPLETION|PROGRAMMING|MULTIPLE_FILE|SUBJECTIVE)$/.test(value||'')){typeParameters[key]=value;if(!result.problemType)result.problemType=value;}
+            if(/^(TRUE_OR_FALSE|MULTIPLE_CHOICE|MULTIPLE_CHOICE_MORE_THAN_ONE|MULTIPLE_CHOICE_ONE_ANSWER|MULTIPLE_CHOICE_MULTIPLE_ANSWERS|FILL_IN_THE_BLANK|FILL_IN_THE_BLANK_FOR_PROGRAMMING|CODE_COMPLETION|PROGRAMMING|SQL_PROGRAMMING|MULTIPLE_FILE|SUBJECTIVE)$/.test(value||'')){typeParameters[key]=value;if(!result.problemType)result.problemType=value;}
         });
         if(Object.keys(typeParameters).length)result.typeParameters=typeParameters;
         ['page','limit'].forEach(function(k){var v=u.searchParams.get(k);if(v!==null && /^\d{1,5}$/.test(v))result[k]=Number(v);});
@@ -4821,9 +5097,9 @@ return module.exports; } catch (unavailable) { return null; } })();
     function apiDiagnosticShape(value) {
         // Unknown keys may themselves contain names/IDs/secrets. Export only
         // vocabulary-validated schema keys; numeric dictionaries use a constant key.
-        var keys=new Set(('problemSets total problemSet exams exam labels label problemSubmissionStatus ended existsSubmissionsNotCompleted problemTypes problemType problemStatus problems status score totalScore fullScore scores answered answeredCount totalCount problemCount count submittedCount acceptedCount progress percentage name title id userGroup userGroups userGroupId userGroupIds group groups groupId groupIds sourceUserGroup sourceUserGroupId sourceUserGroups sourceUserGroupIds problemSetUserGroups problemSetToUserGroups userGroupMap ownerGroupId ownerGroup nameMap endAt startAt createAt updateAt startedAt endedAt createdAt updatedAt duration type problemSetId examId problemSetProblemId problemId problemSetProblems problemSetProblemCounts problemCounts problemTypeCounts problemStatuses results result data statistics stats summary summaries totalProblems totalAnswered scoreSum problemScore problemScores judgingStatus lastSubmissionStatus statusByProblemType finished isEnded isStarted hasExam page limit totalPages offset nextPage totalElements totalResults totalItems FILL_IN_THE_BLANK_FOR_PROGRAMMING MULTIPLE_FILE TRUE_OR_FALSE MULTIPLE_CHOICE MULTIPLE_CHOICE_MORE_THAN_ONE FILL_IN_THE_BLANK CODE_COMPLETION PROGRAMMING SUBJECTIVE SINGLE_CHOICE MULTIPLE_CHOICE_ONE_ANSWER MULTIPLE_CHOICE_MULTIPLE_ANSWERS').split(' '));
+        var keys=new Set(('problemSets total problemSet exams exam labels label problemSubmissionStatus ended existsSubmissionsNotCompleted problemTypes problemType problemStatus problems status score totalScore fullScore scores answered answeredCount totalCount problemCount count submittedCount acceptedCount progress percentage name title id userGroup userGroups userGroupId userGroupIds group groups groupId groupIds sourceUserGroup sourceUserGroupId sourceUserGroups sourceUserGroupIds problemSetUserGroups problemSetToUserGroups userGroupMap ownerGroupId ownerGroup nameMap endAt startAt createAt updateAt startedAt endedAt createdAt updatedAt duration type problemSetId examId problemSetProblemId problemId problemSetProblems problemSetProblemCounts problemCounts problemTypeCounts problemStatuses results result data statistics stats summary summaries totalProblems totalAnswered scoreSum problemScore problemScores judgingStatus lastSubmissionStatus statusByProblemType finished isEnded isStarted hasExam page limit totalPages offset nextPage totalElements totalResults totalItems FILL_IN_THE_BLANK_FOR_PROGRAMMING MULTIPLE_FILE TRUE_OR_FALSE MULTIPLE_CHOICE MULTIPLE_CHOICE_MORE_THAN_ONE FILL_IN_THE_BLANK CODE_COMPLETION PROGRAMMING SQL_PROGRAMMING SUBJECTIVE SINGLE_CHOICE MULTIPLE_CHOICE_ONE_ANSWER MULTIPLE_CHOICE_MULTIPLE_ANSWERS').split(' '));
         var numeric=new Set(('total score totalScore fullScore answered answeredCount totalCount problemCount count submittedCount acceptedCount progress percentage duration totalProblems totalAnswered scoreSum problemScore page limit totalPages offset nextPage totalElements totalResults totalItems').split(' '));
-        var enums=new Set(('PENDING READY PROCESSING END PROBLEM_ACCEPTED PROBLEM_WRONG_ANSWER PROBLEM_NO_ANSWER PROGRAMMING CODE_COMPLETION MULTIPLE_FILE TRUE_OR_FALSE MULTIPLE_CHOICE FILL_IN_THE_BLANK_FOR_PROGRAMMING').split(' '));
+        var enums=new Set(('PENDING READY PROCESSING END PROBLEM_ACCEPTED PROBLEM_WRONG_ANSWER PROBLEM_NO_ANSWER PROGRAMMING SQL_PROGRAMMING CODE_COMPLETION MULTIPLE_FILE TRUE_OR_FALSE MULTIPLE_CHOICE FILL_IN_THE_BLANK_FOR_PROGRAMMING').split(' '));
         var nodes=0;
         function walk(v,key,depth) {
             if(++nodes>500 || depth>7)return '[depth/node limit]';
