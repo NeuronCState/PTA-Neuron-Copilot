@@ -152,10 +152,10 @@ function setRoutes(setId, examId, problems, statuses, submissions) {
     ], {
         list: { hasBefore: false, submissions: [] },
         details: {
-            '/api/problem-sets/11/last-submissions?problemType=TRUE_OR_FALSE&problemSetProblemId=1001': {
+            '/api/problem-sets/11/last-submissions?problem_set_problem_id=1001': {
                 submission: { status: 'WRONG_ANSWER', submissionDetails: [{ problemSetProblemId: '1001', trueOrFalseSubmissionDetail: { answer: 'FALSE' } }] }
             },
-            '/api/problem-sets/11/last-submissions?problemType=MULTIPLE_CHOICE&problemSetProblemId=1002': {
+            '/api/problem-sets/11/last-submissions?problem_set_problem_id=1002': {
                 submissionDetails: [
                     { problemSetProblemId: 1002, multipleChoiceSubmissionDetail: { answer: 1 } },
                     { problemSetProblemId: 1003, multipleChoiceSubmissionDetail: { answer: 0 } }
@@ -170,6 +170,8 @@ function setRoutes(setId, examId, problems, statuses, submissions) {
     assert.equal(first.requests.some(path => path.includes('/api/exams/901/submissions/')), false);
     assert.equal(first.requests.some(path => path.includes('/api/submissions/')), false);
     assert.equal(first.requests.filter(path => path.includes('last-submissions')).length, 2);
+    assert.equal(first.requests.some(path => path.includes('problem_set_problem_id=')), true);
+    assert.equal(first.requests.some(path => path.includes('problemSetProblemId=') || path.includes('problemType=')), false);
     assert.equal(first.requests.some(path => path.includes('MULTIPLE_CHOICE_MORE_THAN_ONE_ANSWER')), false);
     const exported = JSON.parse(await first.blob().text());
     const byStem = Object.fromEntries(exported.questions.map(row => [row.stem, row]));
@@ -192,10 +194,10 @@ function setRoutes(setId, examId, problems, statuses, submissions) {
     ], {
         list: { hasBefore: false, submissions: [] },
         details: {
-            '/api/problem-sets/22/last-submissions?problemType=TRUE_OR_FALSE&problemSetProblemId=2001': {
+            '/api/problem-sets/22/last-submissions?problem_set_problem_id=2001': {
                 submission: { submissionDetails: [{ problemSetProblemId: '2001', trueOrFalseSubmissionDetail: { answer: 'TRUE' } }] }
             },
-            '/api/problem-sets/22/last-submissions?problemType=MULTIPLE_CHOICE&problemSetProblemId=2003': {
+            '/api/problem-sets/22/last-submissions?problem_set_problem_id=2003': {
                 submission: { submissionDetails: [{ problemSetProblemId: '2003', multipleChoiceSubmissionDetail: { answer: 'B' } }] }
             }
         }
@@ -234,10 +236,10 @@ function setRoutes(setId, examId, problems, statuses, submissions) {
             '/api/submissions/701': jsonResponse({ error: 'denied' }, 403),
             '/api/exams/903/submissions/702': jsonResponse({ error: 'denied' }, 403),
             '/api/submissions/702': jsonResponse({ error: 'denied' }, 403),
-            '/api/problem-sets/33/last-submissions?problemType=TRUE_OR_FALSE&problemSetProblemId=3001': {
+            '/api/problem-sets/33/last-submissions?problem_set_problem_id=3001': {
                 submission: { submissionDetails: [{ problemSetProblemId: '3001', trueOrFalseSubmissionDetail: { answer: 'TRUE' } }] }
             },
-            '/api/problem-sets/33/last-submissions?problemType=MULTIPLE_CHOICE&problemSetProblemId=3002': {
+            '/api/problem-sets/33/last-submissions?problem_set_problem_id=3002': {
                 submission: { submissionDetails: [{ problemSetProblemId: '3002', multipleChoiceSubmissionDetail: { answer: 1 } }] }
             }
         }
@@ -262,7 +264,7 @@ function setRoutes(setId, examId, problems, statuses, submissions) {
             problemSetProblems: [{ id: longId, problemId: '9009', type: 'PROGRAMMING', title: '编程', content: '编写程序' }]
         },
         '/api/exams/904/problem-sets/44/problem-status': { problemStatus: [{ id: longId, problemSubmissionStatus: 'PROBLEM_ACCEPTED' }] },
-        ['/api/problem-sets/44/last-submissions?problemType=PROGRAMMING&problemSetProblemId=' + longId]: {
+        ['/api/problem-sets/44/last-submissions?problem_set_problem_id=' + longId]: {
             raw: '{"submission":{"problemSetProblemId":' + longId + ',"submissionDetails":[{"problemSetProblemId":' + longId + ',"programmingSubmissionDetail":{"program":"int main(){}"}}]}}'
         }
     }, '/problem-sets/44/exam');

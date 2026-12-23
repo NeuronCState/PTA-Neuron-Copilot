@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PTA-Neuron-Copilot
 // @namespace    https://pintia.cn/
-// @version      2.2.0-beta.13
-// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.13 并发读取最近作答，并把返回结构写入运行记录和接口诊断。
+// @version      2.2.0-beta.14
+// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.14 撤回最近作答并发，并按题目编号读取最近作答。
 // @author       NeuronCState
 // @match        https://pintia.cn/*
 // @homepageURL  https://neuroncstate.github.io/PTA-Neuron-Copilot/
@@ -4462,9 +4462,8 @@ return module.exports; } catch (unavailable) { return null; } })();
         if (/^\/api\/exams\/\d{1,25}\/problem-sets\/\d{1,25}\/problem-status$/.test(url.pathname)) return url.search === '';
         if (/^\/api\/problem-sets\/\d{1,25}\/last-submissions$/.test(url.pathname)) {
             var keys = Array.from(url.searchParams.keys()).sort().join(',');
-            var problemType = url.searchParams.get('problemType');
-            var problemId = url.searchParams.get('problemSetProblemId');
-            return keys === 'problemSetProblemId,problemType' && BANK_FORMAT_TYPES.indexOf(problemType) >= 0 && /^\d{1,25}$/.test(problemId || '');
+            var problemId = url.searchParams.get('problem_set_problem_id');
+            return keys === 'problem_set_problem_id' && /^\d{1,25}$/.test(problemId || '');
         }
         if (/^\/api\/(?:exams\/\d{1,25}\/problem-sets\/\d{1,25}|problem-sets\/\d{1,25})\/submissions$/.test(url.pathname)) {
             var listKeys = Array.from(url.searchParams.keys()).sort().join(',');
@@ -4768,8 +4767,8 @@ return module.exports; } catch (unavailable) { return null; } })();
         if (status === 'PROBLEM_ACCEPTED') return true;
         return status === 'PROBLEM_WRONG_ANSWER' && question.type === 'TRUE_OR_FALSE';
     }
-    async function bankLastSubmission(job, setId, type, problemId) {
-        return bankGET(job, '/api/problem-sets/' + setId + '/last-submissions?problemType=' + encodeURIComponent(type) + '&problemSetProblemId=' + encodeURIComponent(problemId));
+    async function bankLastSubmission(job, setId, problemId) {
+        return bankGET(job, '/api/problem-sets/' + setId + '/last-submissions?problem_set_problem_id=' + encodeURIComponent(problemId));
     }
     function bankRememberDetails(details, detailsById) {
         (details || []).forEach(function (detail) {
@@ -4796,7 +4795,7 @@ return module.exports; } catch (unavailable) { return null; } })();
                 if (detailsById.has(item.id)) continue;
                 bankStatus('正在读取作答 ' + done + '/' + queue.length + '…');
                 try {
-                    var payload = await bankLastSubmission(job, setId, item.type, item.id);
+                    var payload = await bankLastSubmission(job, setId, item.id);
                     var details = bankSubmissionDetails(payload);
                     if (!details.length && !job.sampleResponse) job.sampleResponse = bankResponseKeys(payload, 0);
                     bankRememberDetails(details, detailsById);
@@ -4963,7 +4962,7 @@ return module.exports; } catch (unavailable) { return null; } })();
         if (location.origin !== 'https://pintia.cn' || !setId) { bankStatus('请先进入一个题集'); toast('请先进入一个题集'); return; }
         questionBankBeta.running = true;
         questionBankBeta.generation++;
-        var job = { generation: questionBankBeta.generation, controller: new AbortController(), nextStart: 0, setId: setId, gap: 80, concurrency: 4, inflight: 0 };
+        var job = { generation: questionBankBeta.generation, controller: new AbortController(), nextStart: 0, setId: setId, gap: 120, concurrency: 1, inflight: 0 };
         questionBankBeta.controller = job.controller;
         var scanButton = document.getElementById('pta-bank-scan'), answerButton = document.getElementById('pta-bank-answers'), stopButton = document.getElementById('pta-bank-stop');
         if (scanButton) scanButton.disabled = true;
