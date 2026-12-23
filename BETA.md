@@ -1,6 +1,6 @@
-# 2.2.0-beta.6 当前题集答案整理
+# 2.2.0-beta.7 当前题集答案整理
 
-独立测试版本，基于正式版 2.2.0，不修改 `PNC.user.js` 与 `PTA Neuron Copilot-2.2.0.user.js`。安装文件仍为 `PNC-2.2.0-beta.1.user.js`，脚本版本为 2.2.0-beta.6。安装后请先停用正式版，避免两个脚本同时运行；回退时停用 Beta、重新启用正式版。Beta 与正式版沿用同一份本地配置，请勿同时启用。
+独立测试版本，基于正式版 2.2.0，不修改 `PNC.user.js` 与 `PTA Neuron Copilot-2.2.0.user.js`。安装文件仍为 `PNC-2.2.0-beta.1.user.js`，脚本版本为 2.2.0-beta.7。安装后请先停用正式版，避免两个脚本同时运行；回退时停用 Beta、重新启用正式版。Beta 与正式版沿用同一份本地配置，请勿同时启用。
 
 面板提供“下载当前题集”和“整理当前题集答案”。未进入 `/problem-sets/{id}` 时按钮不可用。下载仍只导出简单 JSON：`problemSetId`、`name`、`questions`。每题保留 `type`、`stem`，有选项时保留 `choices`，有代码块时保留 `code`，有图片时保留完整 `images` URL。下载不读取作答。
 

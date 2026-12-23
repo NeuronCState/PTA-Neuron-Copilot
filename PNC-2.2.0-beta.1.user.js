@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PTA-Neuron-Copilot
 // @namespace    https://pintia.cn/
-// @version      2.2.0-beta.6
-// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.6 按提交列表整理当前已结束题集的题干和可确认答案。
+// @version      2.2.0-beta.7
+// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.7 整理当前已结束题集的题干和可确认答案。
 // @author       NeuronCState
 // @match        https://pintia.cn/*
 // @homepageURL  https://neuroncstate.github.io/PTA-Neuron-Copilot/
@@ -4625,12 +4625,16 @@ return module.exports; } catch (unavailable) { return null; } })();
     function bankSubmittedAnswer(type, detail, choices) {
         if (!detail || typeof detail !== 'object') return null;
         if (type === 'TRUE_OR_FALSE') {
-            var tf = detail.trueOrFalseSubmissionDetail && detail.trueOrFalseSubmissionDetail.answer;
+            var tfDetail = detail.trueOrFalseSubmissionDetail || detail.true_or_false_submission_detail;
+            var tf = tfDetail && tfDetail.answer;
+            if (tf === true) tf = 'TRUE';
+            if (tf === false) tf = 'FALSE';
             var tfIndex = bankChoiceIndex(tf, choices && choices.length ? choices : ['T', 'F']);
             return tfIndex >= 0 ? [tfIndex] : null;
         }
         if (type === 'MULTIPLE_CHOICE') {
-            var single = detail.multipleChoiceSubmissionDetail && detail.multipleChoiceSubmissionDetail.answer;
+            var singleDetail = detail.multipleChoiceSubmissionDetail || detail.multiple_choice_submission_detail;
+            var single = singleDetail && singleDetail.answer;
             var singleIndex = bankChoiceIndex(single, choices);
             return singleIndex >= 0 ? [singleIndex] : null;
         }
@@ -4674,19 +4678,41 @@ return module.exports; } catch (unavailable) { return null; } })();
         if (!Array.isArray(rows)) throw bankFailure('invalid-status');
         var map = new Map();
         rows.forEach(function (row) {
-            if (!row || typeof row.id !== 'string' || !/^\d{1,25}$/.test(row.id)) throw bankFailure('invalid-status');
-            if (!expectedIds.has(row.id)) return;
-            if (map.has(row.id)) throw bankFailure('invalid-status');
+            var rowId = row && bankId(row.id || row.problemSetProblemId);
+            if (!rowId) throw bankFailure('invalid-status');
+            if (!expectedIds.has(rowId)) return;
+            if (map.has(rowId)) throw bankFailure('invalid-status');
             if (['PROBLEM_NO_ANSWER', 'PROBLEM_SUBMITTED', 'PROBLEM_ACCEPTED', 'PROBLEM_WRONG_ANSWER'].indexOf(row.problemSubmissionStatus) < 0) throw bankFailure('invalid-status');
-            map.set(row.id, row.problemSubmissionStatus);
+            map.set(rowId, row.problemSubmissionStatus);
         });
         if (map.size !== expectedIds.size) throw bankFailure('invalid-status');
         return map;
     }
+    function bankId(value) {
+        if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return String(value);
+        return typeof value === 'string' && /^\d{1,25}$/.test(value) ? value : '';
+    }
+    function bankSubmissionRecord(data) {
+        if (!data || typeof data !== 'object') return null;
+        if (data.submission && typeof data.submission === 'object') return data.submission;
+        if (Array.isArray(data.submissionDetails) || Array.isArray(data.submission_details)) return data;
+        return null;
+    }
     function bankSubmissionDetails(data) {
-        var submission = data && data.submission;
-        if (!submission || typeof submission !== 'object') return [];
-        return Array.isArray(submission.submissionDetails) ? submission.submissionDetails : [];
+        var submission = bankSubmissionRecord(data);
+        if (!submission) return [];
+        var details = Array.isArray(submission.submissionDetails) ? submission.submissionDetails : submission.submission_details;
+        if (!Array.isArray(details)) return [];
+        var fallbackId = bankId(submission.problemSetProblemId) || bankId(submission.problemSetProblem && submission.problemSetProblem.id);
+        return details.map(function (detail) {
+            if (!detail || typeof detail !== 'object') return null;
+            var id = bankId(detail.problemSetProblemId) || bankId(detail.problem_set_problem_id) || (details.length === 1 ? fallbackId : '');
+            if (!id) return null;
+            var copy = {};
+            Object.keys(detail).forEach(function (key) { copy[key] = detail[key]; });
+            copy.problemSetProblemId = id;
+            return copy;
+        }).filter(Boolean);
     }
     function bankDetailFor(details, problemId) {
         return details.find(function (detail) { return detail && detail.problemSetProblemId === problemId; }) || null;
@@ -4738,21 +4764,24 @@ return module.exports; } catch (unavailable) { return null; } })();
             pages++;
             for (var i = 0; i < rows.length && bankUncovered(needed, detailsById).length; i++) {
                 var row = rows[i];
-                if (!row || typeof row.id !== 'string' || !/^\d{1,25}$/.test(row.id) || fetched.has(row.id)) continue;
+                var submissionId = row && bankId(row.id);
+                if (!submissionId || fetched.has(submissionId)) continue;
                 var uncovered = bankUncovered(needed, detailsById);
-                var related = uncovered.some(function (question) { return question.id === row.problemSetProblemId || question.type === row.problemType; });
+                var rowProblemId = bankId(row.problemSetProblemId);
+                var related = uncovered.some(function (question) { return question.id === rowProblemId || question.type === row.problemType; });
                 if (!related) continue;
-                fetched.add(row.id);
+                fetched.add(submissionId);
                 if (Array.isArray(row.submissionDetails) && row.submissionDetails.length) bankRememberDetails(row.submissionDetails, detailsById);
                 else {
                     bankStatus('正在读取提交明细 ' + fetched.size + '…');
-                    bankRememberDetails(bankSubmissionDetails(await bankSubmissionDetail(job, examId, row.id)), detailsById);
+                    bankRememberDetails(bankSubmissionDetails(await bankSubmissionDetail(job, examId, submissionId)), detailsById);
                 }
             }
             if (!page.hasBefore || !rows.length) break;
             var last = rows[rows.length - 1];
-            if (!last || typeof last.id !== 'string' || last.id === before) break;
-            before = last.id;
+            var lastId = last && bankId(last.id);
+            if (!lastId || lastId === before) break;
+            before = lastId;
         }
         var missing = bankUncovered(needed, detailsById);
         for (var m = 0; m < missing.length; m++) {
@@ -4821,6 +4850,7 @@ return module.exports; } catch (unavailable) { return null; } })();
         var detailsById = new Map();
         var needed = questions.filter(function (question) { return bankNeedsAnswer(question, statuses.get(question.id)); });
         if (needed.length) await bankCollectSubmissionDetails(job, setId, identity.examId, needed, detailsById);
+        var accepted = questions.filter(function (question) { return statuses.get(question.id) === 'PROBLEM_ACCEPTED'; }).length;
         var records = questions.map(function (question) {
             var recovered = bankCorrectAnswer(question, statuses.get(question.id), detailsById.get(question.id));
             var record = bankPublicQuestion(question);
@@ -4829,6 +4859,7 @@ return module.exports; } catch (unavailable) { return null; } })();
             record.answerSource = recovered ? recovered.answerSource : 'unknown';
             return record;
         });
+        if (accepted && !records.some(function (record) { return record.answer; })) throw bankFailure('answers-missing');
         var check = bankIdentity(await bankGET(job, '/api/problem-sets/' + setId + '/exams'), setId);
         if (check.owner !== identity.owner || check.examId !== identity.examId) throw bankFailure('account-changed');
         var merged = bankMergeRecords(await bankReadAnswerBank(identity.owner), records);
@@ -4929,7 +4960,7 @@ return module.exports; } catch (unavailable) { return null; } })();
             log(message, 'success');
         } catch (error) {
             var fail = error.bankCode || 'unknown';
-            var text = fail === 'cancelled' ? '已停止整理' : fail === 'login' ? '请先登录拼题 A' : fail === 'permission' ? '当前题集无法访问' : fail === 'account-changed' ? '账号已变化，已停止' : fail === 'rate-limit' ? '平台限流，请稍后重试' : fail === 'empty' ? '当前题集没有可整理的格式题' : fail === 'not-ended' ? '题集尚未结束，暂不整理答案' : '答案整理失败：' + fail;
+            var text = fail === 'cancelled' ? '已停止整理' : fail === 'login' ? '请先登录拼题 A' : fail === 'permission' ? '当前题集无法访问' : fail === 'account-changed' ? '账号已变化，已停止' : fail === 'rate-limit' ? '平台限流，请稍后重试' : fail === 'empty' ? '当前题集没有可整理的格式题' : fail === 'not-ended' ? '题集尚未结束，暂不整理答案' : fail === 'answers-missing' ? '已读到判对题目，但没有解析出答案' : '答案整理失败：' + fail;
             bankStatus(text);
             toast(text);
             log(text, 'warning');

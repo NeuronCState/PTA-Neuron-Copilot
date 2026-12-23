@@ -154,13 +154,10 @@ function setRoutes(setId, examId, problems, statuses, submissions) {
                 submission: { status: 'WRONG_ANSWER', submissionDetails: [{ problemSetProblemId: '1001', trueOrFalseSubmissionDetail: { answer: 'FALSE' } }] }
             },
             '/api/exams/901/submissions/502': {
-                submission: {
-                    status: 'ACCEPTED',
-                    submissionDetails: [
-                        { problemSetProblemId: '1002', multipleChoiceSubmissionDetail: { answer: 1 } },
-                        { problemSetProblemId: '1003', multipleChoiceSubmissionDetail: { answer: 0 } }
-                    ]
-                }
+                submissionDetails: [
+                    { problemSetProblemId: 1002, multipleChoiceSubmissionDetail: { answer: 1 } },
+                    { problemSetProblemId: 1003, multipleChoiceSubmissionDetail: { answer: 0 } }
+                ]
             }
         }
     }), '/problem-sets/11/exam/problems/type/1');
