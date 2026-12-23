@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PTA-Neuron-Copilot
 // @namespace    https://pintia.cn/
-// @version      2.2.0-beta.2
-// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.2 仅支持下载当前题集的简单题目 JSON。
+// @version      2.2.0-beta.3
+// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.3 仅支持下载当前题集的简单题目 JSON，并减少题集目录的重复读取。
 // @author       NeuronCState
 // @match        https://pintia.cn/*
 // @homepageURL  https://neuroncstate.github.io/PTA-Neuron-Copilot/
@@ -3032,6 +3032,7 @@ return module.exports; } catch (unavailable) { return null; } })();
     }
     var homePull={open:false,path:'',host:null,button:null,fold:null};
     function homePullRoute(){return /^\/problem-sets\/\d{1,25}\/exam(?:\/|$)/.test(location.pathname);}
+    function homePullSetId(path){var match=String(path||'').match(/^\/problem-sets\/(\d{1,25})\/exam(?:\/|$)/);return match?match[1]:'';}
     function cataloguePanelActive(){return catalogueRoute(location.pathname)||(homePullRoute()&&homePull.open);}
     function pauseClassCatalogue(){
         if(catalogueState.job){catalogueState.job.controller.abort();clearTimeout(catalogueState.job.timer);catalogueState.job=null;catalogueState.run++;}
@@ -3073,7 +3074,7 @@ return module.exports; } catch (unavailable) { return null; } })();
             var shell=document.getElementById('pta-shell');(shell||expanded).appendChild(host);
             homePull.host=host;homePull.fold=fold;homePull.button=button;homePull.inner=inner;
         }
-        if(homePull.path&&homePull.path!==location.pathname){homePull.open=false;homePull.host.classList.remove('open');homePull.button.setAttribute('aria-expanded','false');homePull.button.setAttribute('aria-label','展开班级题集');homePull.button.querySelector('span').textContent='▾';homePull.fold.inert=true;homePull.fold.setAttribute('aria-hidden','true');}
+        if(homePull.path&&homePullSetId(homePull.path)!==homePullSetId(location.pathname)){homePull.open=false;homePull.host.classList.remove('open');homePull.button.setAttribute('aria-expanded','false');homePull.button.setAttribute('aria-label','展开班级题集');homePull.button.querySelector('span').textContent='▾';homePull.fold.inert=true;homePull.fold.setAttribute('aria-hidden','true');}
         homePull.path=location.pathname;homePull.host.hidden=!answer;
         expanded.classList.toggle('pta-answer-home-host',answer);
         if(answer&&view.parentElement!==homePull.inner)homePull.inner.appendChild(view);
@@ -3250,7 +3251,7 @@ return module.exports; } catch (unavailable) { return null; } })();
         var snapshot=null;
         if(value.snapshot&&Number.isFinite(value.snapshot.at)&&value.snapshot.at<=now&&now-value.snapshot.at<=24*60*60*1000&&Array.isArray(value.snapshot.rows)&&value.snapshot.rows.length<=500){
             var snapshotRows=value.snapshot.rows.map(catalogueStoredMetadata).filter(Boolean);
-            snapshot={at:value.snapshot.at,rows:snapshotRows,complete:value.snapshot.complete===true&&Number.isInteger(value.snapshot.total)&&value.snapshot.total===snapshotRows.length&&snapshotRows.length===value.snapshot.rows.length&&new Set(snapshotRows.map(function(row){return row.id;})).size===snapshotRows.length&&snapshotRows.every(function(row){return row.groupsVerified;}),total:snapshotRows.length};
+            snapshot={at:value.snapshot.at,rows:snapshotRows,complete:value.snapshot.complete===true&&Number.isInteger(value.snapshot.total)&&value.snapshot.total===snapshotRows.length&&snapshotRows.length===value.snapshot.rows.length&&new Set(snapshotRows.map(function(row){return row.id;})).size===snapshotRows.length,total:snapshotRows.length};
         }
         return {version:1,owner:value.owner,entries:entries,snapshot:snapshot};
     }
@@ -3604,7 +3605,7 @@ return module.exports; } catch (unavailable) { return null; } })();
             }
             await Promise.all([worker(),worker(),worker(),worker(),worker()]);
             catalogueState.rows.forEach(function(item){if(item.lifecycle==='ended')catalogueCacheRead(job,item,null,true);if(item.metricsState==='ready'&&!item.metricsCached&&visitMarks.has(item.id))catalogueConsumeVisit(item.id,visitMarks.get(item.id));});
-            if(complete&&job.userId&&catalogueCache.owner===job.userId){catalogueCache.snapshot={at:Date.now(),total:catalogueState.rows.length,complete:catalogueState.rows.length<=500&&catalogueState.rows.every(function(row){return row.groupsVerified===true;}),rows:catalogueState.rows.slice(0,500).map(catalogueStoredMetadata).filter(Boolean)};schedulePersistentCatalogueCache();}
+            if(complete&&job.userId&&catalogueCache.owner===job.userId){catalogueCache.snapshot={at:Date.now(),total:catalogueState.rows.length,complete:catalogueState.rows.length<=500&&catalogueState.rows.length===catalogueState.total,rows:catalogueState.rows.slice(0,500).map(catalogueStoredMetadata).filter(Boolean)};schedulePersistentCatalogueCache();}
         }catch(e){if(!failure)failure=catalogueErrorText(e.catalogueCode);}
         finally{
             clearTimeout(job.timer);
@@ -4258,7 +4259,7 @@ return module.exports; } catch (unavailable) { return null; } })();
         classHomeTimer=setInterval(function () {
             refreshCatalogueClock(catalogueState.rows,Date.now());
             trackCatalogueVisit();
-            if(!cataloguePanelActive()){if((!homePullRoute()||homePull.path!==location.pathname)&&catalogueState.status!=='idle')stopClassCatalogue();if(!/^\/problem-sets(?:\/|$)/.test(location.pathname)){flushPersistentCatalogueCache();catalogueIdentity=null;}}
+            if(!cataloguePanelActive()){if((!homePullRoute()||homePullSetId(homePull.path)!==homePullSetId(location.pathname))&&catalogueState.status!=='idle')stopClassCatalogue();if(!/^\/problem-sets(?:\/|$)/.test(location.pathname)){flushPersistentCatalogueCache();catalogueIdentity=null;}}
             else if(!catalogueState.suspended && catalogueState.status==='idle')loadClassCatalogue();
             if(catalogueState.source==='dom')syncCatalogueDOM();
             refreshClassHome();
@@ -5670,8 +5671,16 @@ return module.exports; } catch (unavailable) { return null; } })();
     }
 
     var spaObservedURL = '';
+    function catalogueViewStaysActive(previousHref) {
+        var previousPath='';
+        try{previousPath=previousHref?new URL(previousHref,location.origin).pathname:'';}catch(_){previousPath='';}
+        if(catalogueRoute(location.pathname)&&catalogueRoute(previousPath))return true;
+        var previousSet=homePullSetId(previousPath),currentSet=homePullSetId(location.pathname);
+        return !!(homePull.open&&previousSet&&previousSet===currentSet);
+    }
     function observeSPARoute(force) {
         if (!force && location.href === spaObservedURL) return;
+        var previousHref=spaObservedURL;
         spaObservedURL = location.href;
         if(typeof panelRouteChanged==='function')panelRouteChanged();
         if(typeof syncQuestionBankBeta==='function')syncQuestionBankBeta(true);
@@ -5681,8 +5690,9 @@ return module.exports; } catch (unavailable) { return null; } })();
         localAnswerProgress = null;
         pendingPageWrites = { url: '', items: [] };
         stopAssistance(true);
-        // Recheck the logged-in identity after navigation without destroying recoverable cache data.
-        catalogueIdentity=null;stopClassCatalogue(); refreshClassHome();
+        // Query or hash changes inside the same catalogue view must not discard a loaded directory.
+        if(catalogueViewStaysActive(previousHref))refreshClassHome();
+        else{catalogueIdentity=null;stopClassCatalogue();refreshClassHome();}
         // Cancel requests belonging to the old page. Intentional solver navigation
         // has already awaited them, and its next page receives a fresh controller.
         if (activeSolveController) activeSolveController.abort();
