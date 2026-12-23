@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PTA-Neuron-Copilot
 // @namespace    https://pintia.cn/
-// @version      2.2.0-beta.4
-// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.4 支持下载当前题集，并在作答页只同步当前题集进度。
+// @version      2.2.0-beta.5
+// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.5 可整理当前已结束题集的题干和可确认答案，并按题面匹配。
 // @author       NeuronCState
 // @match        https://pintia.cn/*
 // @homepageURL  https://neuroncstate.github.io/PTA-Neuron-Copilot/
@@ -4410,6 +4410,8 @@ return module.exports; } catch (unavailable) { return null; } })();
     // BEGIN question bank download beta
     // Download only the problem set currently open in this tab.
     // Local simple JSON: stem, choices, code blocks, image URLs. No answers, no upload.
+    // A separate visible action, only after the set has ended, stores recoverable
+    // correct answers locally and matches questions by stem and choices.
     var BANK_FORMAT_TYPES = ['TRUE_OR_FALSE','MULTIPLE_CHOICE','MULTIPLE_CHOICE_MORE_THAN_ONE_ANSWER','FILL_IN_THE_BLANK','FILL_IN_THE_BLANK_FOR_PROGRAMMING','CODE_COMPLETION','PROGRAMMING','SQL_PROGRAMMING'];
     var questionBankBeta = { running: false, controller: null, generation: 0 };
     function bankFailure(code) { var error = new Error(code); error.bankCode = code; return error; }
@@ -4435,6 +4437,13 @@ return module.exports; } catch (unavailable) { return null; } })();
         if (/^\/api\/problem-sets\/\d{1,25}\/exam-problems$/.test(url.pathname)) {
             var type = url.searchParams.get('problem_type');
             return Array.from(url.searchParams.keys()).length === 1 && BANK_FORMAT_TYPES.indexOf(type) >= 0;
+        }
+        if (/^\/api\/exams\/\d{1,25}\/problem-sets\/\d{1,25}\/problem-status$/.test(url.pathname)) return url.search === '';
+        if (/^\/api\/problem-sets\/\d{1,25}\/last-submissions$/.test(url.pathname)) {
+            var keys = Array.from(url.searchParams.keys()).sort().join(',');
+            var problemType = url.searchParams.get('problemType');
+            var problemId = url.searchParams.get('problemSetProblemId');
+            return keys === 'problemSetProblemId,problemType' && BANK_FORMAT_TYPES.indexOf(problemType) >= 0 && /^\d{1,25}$/.test(problemId || '');
         }
         return false;
     }
@@ -4483,7 +4492,9 @@ return module.exports; } catch (unavailable) { return null; } })();
         if (!exam || typeof exam.userId !== 'string' || !/^\d{1,25}$/.test(exam.userId) || typeof exam.id !== 'string' || !/^\d{1,25}$/.test(exam.id)) throw bankFailure('identity-unknown');
         if (exam.problemSetId !== undefined && exam.problemSetId !== setId) throw bankFailure('identity-unknown');
         if (set && set.id !== undefined && set.id !== setId) throw bankFailure('identity-unknown');
-        return { owner: exam.userId, examId: exam.id, name: set && typeof set.name === 'string' ? set.name.trim().slice(0, 300) : '' };
+        var end = set && Date.parse(set.endAt);
+        var ended = exam.ended === true || (Number.isFinite(end) && end <= Date.now());
+        return { owner: exam.userId, examId: exam.id, name: set && typeof set.name === 'string' ? set.name.trim().slice(0, 300) : '', ended: ended };
     }
     function bankImageUrl(setId, problemId, src) {
         if (typeof src !== 'string' || !src.trim()) return '';
@@ -4535,7 +4546,9 @@ return module.exports; } catch (unavailable) { return null; } })();
         return data.problemSetProblems.map(function (raw) {
             if (!raw || typeof raw.id !== 'string' || seen.has(raw.id)) throw bankFailure('duplicate-question');
             seen.add(raw.id);
-            return bankSimpleQuestion(raw, type, setId);
+            var question = bankSimpleQuestion(raw, type, setId);
+            question.id = raw.id;
+            return question;
         });
     }
     async function downloadCurrentBankSet(job, setId) {
@@ -4559,19 +4572,229 @@ return module.exports; } catch (unavailable) { return null; } })();
         }
         var check = bankIdentity(await bankGET(job, '/api/problem-sets/' + setId + '/exams'), setId);
         if (check.owner !== identity.owner || check.examId !== identity.examId) throw bankFailure('account-changed');
-        return { problemSetId: setId, name: identity.name, questions: questions };
+        return { problemSetId: setId, name: identity.name, questions: questions.map(bankPublicQuestion) };
+    }
+    function bankPublicQuestion(question) {
+        var copy = { type: question.type, stem: question.stem };
+        if (question.choices) copy.choices = question.choices;
+        if (question.code) copy.code = question.code;
+        if (question.images) copy.images = question.images;
+        return copy;
+    }
+    function bankNorm(text) {
+        return String(text || '').replace(/\s+/g, ' ').trim();
+    }
+    function bankMatchKey(question) {
+        return JSON.stringify({
+            type: question.type,
+            stem: bankNorm(question.stem),
+            choices: (question.choices || []).map(bankNorm),
+            code: (question.code || []).map(bankNorm)
+        });
+    }
+    function bankChoiceIndex(value, choices) {
+        if (!choices || !choices.length) return -1;
+        if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < choices.length) return value;
+        if (typeof value !== 'string') return -1;
+        var text = value.trim();
+        if (/^\d+$/.test(text)) {
+            var numeric = Number(text);
+            if (numeric >= 0 && numeric < choices.length) return numeric;
+        }
+        if (/^[A-Za-z]$/.test(text)) {
+            var letter = text.toUpperCase().charCodeAt(0) - 65;
+            if (letter >= 0 && letter < choices.length) return letter;
+        }
+        var upper = text.toUpperCase();
+        if (upper === 'TRUE' || upper === 'T') return choices.findIndex(function (choice) { return /^(T|TRUE|正确|对)$/i.test(bankNorm(choice)); });
+        if (upper === 'FALSE' || upper === 'F') return choices.findIndex(function (choice) { return /^(F|FALSE|错误|错)$/i.test(bankNorm(choice)); });
+        return choices.findIndex(function (choice) { return bankNorm(choice) === bankNorm(text); });
+    }
+    function bankSubmittedAnswer(type, detail, choices) {
+        if (!detail || typeof detail !== 'object') return null;
+        if (type === 'TRUE_OR_FALSE') {
+            var tf = detail.trueOrFalseSubmissionDetail && detail.trueOrFalseSubmissionDetail.answer;
+            var tfIndex = bankChoiceIndex(tf, choices && choices.length ? choices : ['T', 'F']);
+            return tfIndex >= 0 ? [tfIndex] : null;
+        }
+        if (type === 'MULTIPLE_CHOICE') {
+            var single = detail.multipleChoiceSubmissionDetail && detail.multipleChoiceSubmissionDetail.answer;
+            var singleIndex = bankChoiceIndex(single, choices);
+            return singleIndex >= 0 ? [singleIndex] : null;
+        }
+        if (type === 'MULTIPLE_CHOICE_MORE_THAN_ONE_ANSWER') {
+            var many = detail.multipleChoiceMoreThanOneAnswerSubmissionDetail && detail.multipleChoiceMoreThanOneAnswerSubmissionDetail.answers;
+            if (!Array.isArray(many) || !many.length || many.length > 100) return null;
+            var indexes = many.map(function (value) { return bankChoiceIndex(value, choices); });
+            if (indexes.some(function (index) { return index < 0; }) || new Set(indexes).size !== indexes.length) return null;
+            return indexes.sort(function (a, b) { return a - b; });
+        }
+        if (type === 'FILL_IN_THE_BLANK' || type === 'FILL_IN_THE_BLANK_FOR_PROGRAMMING') {
+            var blanks = type === 'FILL_IN_THE_BLANK' ? detail.fillInTheBlankSubmissionDetail : detail.fillInTheBlankForProgrammingSubmissionDetail;
+            var answers = blanks && blanks.answers;
+            if (!Array.isArray(answers) || !answers.length || answers.length > 100) return null;
+            if (!answers.every(function (value) { return typeof value === 'string' && value.trim() !== '' && value.length <= 20000; })) return null;
+            return answers.map(function (value) { return value.trim(); });
+        }
+        var program = type === 'CODE_COMPLETION' ? detail.codeCompletionSubmissionDetail : type === 'SQL_PROGRAMMING' ? detail.sqlProgrammingSubmissionDetail : detail.programmingSubmissionDetail;
+        if (program && typeof program.program === 'string' && program.program.trim() && program.program.length <= 200000) return program.program;
+        return null;
+    }
+    function bankCorrectAnswer(question, status, detail) {
+        var submitted = bankSubmittedAnswer(question.type, detail, question.choices);
+        if (submitted === null) return null;
+        var labels = question.choices && question.choices.length ? question.choices : (question.type === 'TRUE_OR_FALSE' ? ['T', 'F'] : null);
+        if (status === 'PROBLEM_ACCEPTED') {
+            if (question.type === 'TRUE_OR_FALSE' || /^MULTIPLE_CHOICE/.test(question.type)) {
+                if (!labels || submitted.some(function (index) { return !labels[index]; })) return null;
+                return { answer: submitted.map(function (index) { return labels[index]; }), answerSource: 'accepted-submission' };
+            }
+            return { answer: submitted, answerSource: 'accepted-submission' };
+        }
+        if (status === 'PROBLEM_WRONG_ANSWER' && question.type === 'TRUE_OR_FALSE' && submitted.length === 1 && labels && labels.length === 2) {
+            var flipped = 1 - submitted[0];
+            if (flipped === 0 || flipped === 1) return { answer: [labels[flipped]], answerSource: 'binary-verdict-inversion' };
+        }
+        return null;
+    }
+    function bankStatusMap(data, expectedIds) {
+        var rows = data && data.problemStatus;
+        if (!Array.isArray(rows) || rows.length !== expectedIds.size) throw bankFailure('invalid-status');
+        var map = new Map();
+        rows.forEach(function (row) {
+            if (!row || typeof row.id !== 'string' || !expectedIds.has(row.id) || map.has(row.id)) throw bankFailure('invalid-status');
+            if (['PROBLEM_NO_ANSWER', 'PROBLEM_SUBMITTED', 'PROBLEM_ACCEPTED', 'PROBLEM_WRONG_ANSWER'].indexOf(row.problemSubmissionStatus) < 0) throw bankFailure('invalid-status');
+            map.set(row.id, row.problemSubmissionStatus);
+        });
+        if (map.size !== expectedIds.size) throw bankFailure('invalid-status');
+        return map;
+    }
+    function bankSubmissionDetails(data) {
+        var submission = data && data.submission;
+        if (!submission || typeof submission !== 'object') return [];
+        return Array.isArray(submission.submissionDetails) ? submission.submissionDetails : [];
+    }
+    function bankDetailFor(details, problemId) {
+        return details.find(function (detail) { return detail && detail.problemSetProblemId === problemId; }) || null;
+    }
+    function bankNeedsAnswer(question, status) {
+        if (status === 'PROBLEM_ACCEPTED') return true;
+        return status === 'PROBLEM_WRONG_ANSWER' && question.type === 'TRUE_OR_FALSE';
+    }
+    async function bankLastSubmission(job, setId, type, problemId) {
+        return bankGET(job, '/api/problem-sets/' + setId + '/last-submissions?problemType=' + encodeURIComponent(type) + '&problemSetProblemId=' + encodeURIComponent(problemId));
+    }
+    function bankMergeRecords(previous, incoming) {
+        var merged = new Map();
+        (previous || []).forEach(function (row) {
+            if (!row || typeof row.key !== 'string') return;
+            merged.set(row.key, row);
+        });
+        var filled = 0, added = 0, conflicts = 0;
+        (incoming || []).forEach(function (row) {
+            var old = merged.get(row.key);
+            if (!old) { merged.set(row.key, row); added++; return; }
+            if (row.answer && !old.answer) {
+                old.answer = row.answer;
+                old.answerSource = row.answerSource;
+                filled++;
+            } else if (row.answer && old.answer && JSON.stringify(row.answer) !== JSON.stringify(old.answer)) {
+                conflicts++;
+            }
+            if ((!old.images || !old.images.length) && row.images && row.images.length) old.images = row.images;
+        });
+        return { questions: Array.from(merged.values()), added: added, filled: filled, conflicts: conflicts };
+    }
+    async function bankReadAnswerBank(owner) {
+        if (typeof GM_getValue !== 'function') return [];
+        try {
+            var saved = await GM_getValue('pnc-question-bank-answers-v1', null);
+            if (!saved || saved.version !== 1 || saved.owner !== owner || !Array.isArray(saved.questions) || saved.questions.length > 20000) return [];
+            return saved.questions;
+        } catch (_) { return []; }
+    }
+    async function bankWriteAnswerBank(owner, questions) {
+        if (typeof GM_setValue !== 'function') return false;
+        try {
+            await GM_setValue('pnc-question-bank-answers-v1', { version: 1, owner: owner, questions: questions });
+            return true;
+        } catch (_) { return false; }
+    }
+    async function collectCurrentBankAnswers(job, setId) {
+        var examData = await bankGET(job, '/api/problem-sets/' + setId + '/exams');
+        var identity = bankIdentity(examData, setId);
+        if (!identity.ended) throw bankFailure('not-ended');
+        var summary = await bankGET(job, '/api/problem-sets/' + setId + '/problem-summaries');
+        var types = summary.summaries;
+        if (!types || typeof types !== 'object' || Array.isArray(types)) throw bankFailure('invalid-summary');
+        var questions = [], seen = new Set(), count = 0;
+        Object.keys(types).forEach(function (type) {
+            if (!types[type] || !Number.isInteger(types[type].total) || types[type].total < 0) throw bankFailure('invalid-summary');
+            if (BANK_FORMAT_TYPES.indexOf(type) >= 0) count += types[type].total;
+        });
+        if (count < 1 || count > 2000) throw bankFailure(count > 2000 ? 'too-large' : 'empty');
+        for (var i = 0; i < BANK_FORMAT_TYPES.length; i++) {
+            var type = BANK_FORMAT_TYPES[i];
+            if (!types[type] || !types[type].total) continue;
+            bankStatus('正在读取' + type + '…');
+            var data = await bankGET(job, '/api/problem-sets/' + setId + '/exam-problems?problem_type=' + encodeURIComponent(type));
+            questions = questions.concat(bankCollection(data, type, types[type].total, seen, setId));
+        }
+        bankStatus('正在读取判题结果…');
+        var statuses = bankStatusMap(await bankGET(job, '/api/exams/' + identity.examId + '/problem-sets/' + setId + '/problem-status'), seen);
+        var detailsById = new Map();
+        for (var t = 0; t < BANK_FORMAT_TYPES.length; t++) {
+            var currentType = BANK_FORMAT_TYPES[t];
+            var pending = questions.filter(function (question) { return question.type === currentType && bankNeedsAnswer(question, statuses.get(question.id)) && !detailsById.has(question.id); });
+            if (!pending.length) continue;
+            bankStatus('正在读取' + currentType + '的已确认作答…');
+            var first = await bankLastSubmission(job, setId, currentType, pending[0].id);
+            bankSubmissionDetails(first).forEach(function (detail) {
+                if (detail && typeof detail.problemSetProblemId === 'string') detailsById.set(detail.problemSetProblemId, detail);
+            });
+            for (var p = 0; p < pending.length; p++) {
+                if (detailsById.has(pending[p].id)) continue;
+                var one = await bankLastSubmission(job, setId, currentType, pending[p].id);
+                bankSubmissionDetails(one).forEach(function (detail) {
+                    if (detail && typeof detail.problemSetProblemId === 'string') detailsById.set(detail.problemSetProblemId, detail);
+                });
+            }
+        }
+        var records = questions.map(function (question) {
+            var recovered = bankCorrectAnswer(question, statuses.get(question.id), detailsById.get(question.id));
+            var record = bankPublicQuestion(question);
+            record.key = bankMatchKey(record);
+            record.answer = recovered ? recovered.answer : null;
+            record.answerSource = recovered ? recovered.answerSource : 'unknown';
+            return record;
+        });
+        var check = bankIdentity(await bankGET(job, '/api/problem-sets/' + setId + '/exams'), setId);
+        if (check.owner !== identity.owner || check.examId !== identity.examId) throw bankFailure('account-changed');
+        var merged = bankMergeRecords(await bankReadAnswerBank(identity.owner), records);
+        var persisted = await bankWriteAnswerBank(identity.owner, merged.questions);
+        return {
+            format: 'pnc-answer-bank-v1',
+            problemSetId: setId,
+            name: identity.name,
+            added: merged.added,
+            filled: merged.filled,
+            conflicts: merged.conflicts,
+            answered: merged.questions.filter(function (row) { return row.answer; }).length,
+            persisted: persisted,
+            questions: merged.questions
+        };
     }
     function bankFileName(setId, date) {
         var stamp = date || new Date();
         function pad(n) { return String(n).padStart(2, '0'); }
         return 'PNC-题集-' + setId + '-' + stamp.getFullYear() + pad(stamp.getMonth() + 1) + pad(stamp.getDate()) + '-' + pad(stamp.getHours()) + pad(stamp.getMinutes()) + '.json';
     }
-    function downloadBankFile(payload, setId) {
+    function downloadBankFile(payload, setId, fileName) {
         var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
         if (blob.size > 32 * 1024 * 1024) throw bankFailure('too-large');
         var link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
-        link.download = bankFileName(setId);
+        link.download = fileName || bankFileName(setId);
         link.rel = 'noopener';
         document.body.appendChild(link);
         link.click();
@@ -4580,9 +4803,11 @@ return module.exports; } catch (unavailable) { return null; } })();
     }
     function syncQuestionBankBeta(resetStatus) {
         var scan = document.getElementById('pta-bank-scan');
+        var answers = document.getElementById('pta-bank-answers');
         var setId = currentBankSetId();
         if (scan) scan.disabled = questionBankBeta.running || !setId;
-        if (resetStatus && !questionBankBeta.running) bankStatus(setId ? '当前题集可下载' : '请先进入一个题集');
+        if (answers) answers.disabled = questionBankBeta.running || !setId;
+        if (resetStatus && !questionBankBeta.running) bankStatus(setId ? '当前题集可下载；已结束的题集可整理答案' : '请先进入一个题集');
     }
     async function scanAndDownloadQuestionBank() {
         if (questionBankBeta.running) return;
@@ -4592,8 +4817,9 @@ return module.exports; } catch (unavailable) { return null; } })();
         questionBankBeta.generation++;
         var job = { generation: questionBankBeta.generation, controller: new AbortController(), nextStart: 0, setId: setId };
         questionBankBeta.controller = job.controller;
-        var scanButton = document.getElementById('pta-bank-scan'), stopButton = document.getElementById('pta-bank-stop');
+        var scanButton = document.getElementById('pta-bank-scan'), answerButton = document.getElementById('pta-bank-answers'), stopButton = document.getElementById('pta-bank-stop');
         if (scanButton) scanButton.disabled = true;
+        if (answerButton) answerButton.disabled = true;
         if (stopButton) stopButton.hidden = false;
         bankStatus('正在下载当前题集…');
         try {
@@ -4606,7 +4832,43 @@ return module.exports; } catch (unavailable) { return null; } })();
             log(message, 'success');
         } catch (error) {
             var fail = error.bankCode || 'unknown';
-            var text = fail === 'cancelled' ? '已停止下载' : fail === 'login' ? '请先登录拼题 A' : fail === 'permission' ? '当前题集无法访问' : fail === 'account-changed' ? '账号已变化，已停止' : fail === 'rate-limit' ? '平台限流，请稍后重试' : fail === 'empty' ? '当前题集没有可下载的格式题' : '题集下载失败：' + fail;
+            var text = fail === 'cancelled' ? '已停止下载' : fail === 'login' ? '请先登录拼题 A' : fail === 'permission' ? '当前题集无法访问' : fail === 'account-changed' ? '账号已变化，已停止' : fail === 'rate-limit' ? '平台限流，请稍后重试' : fail === 'empty' ? '当前题集没有可下载的格式题' : fail === 'not-ended' ? '题集尚未结束，暂不整理答案' : '题集下载失败：' + fail;
+            bankStatus(text);
+            toast(text);
+            log(text, 'warning');
+        } finally {
+            questionBankBeta.running = false;
+            questionBankBeta.controller = null;
+            if (stopButton) stopButton.hidden = true;
+            syncQuestionBankBeta();
+        }
+    }
+    async function organizeCurrentBankAnswers() {
+        if (questionBankBeta.running) return;
+        var setId = currentBankSetId();
+        if (location.origin !== 'https://pintia.cn' || !setId) { bankStatus('请先进入一个题集'); toast('请先进入一个题集'); return; }
+        questionBankBeta.running = true;
+        questionBankBeta.generation++;
+        var job = { generation: questionBankBeta.generation, controller: new AbortController(), nextStart: 0, setId: setId };
+        questionBankBeta.controller = job.controller;
+        var scanButton = document.getElementById('pta-bank-scan'), answerButton = document.getElementById('pta-bank-answers'), stopButton = document.getElementById('pta-bank-stop');
+        if (scanButton) scanButton.disabled = true;
+        if (answerButton) answerButton.disabled = true;
+        if (stopButton) stopButton.hidden = false;
+        bankStatus('正在整理当前题集答案…');
+        try {
+            var payload = await collectCurrentBankAnswers(job, setId);
+            if (currentBankSetId() !== setId) throw bankFailure('cancelled');
+            var stamp = new Date();
+            function pad(n) { return String(n).padStart(2, '0'); }
+            downloadBankFile(payload, setId, 'PNC-答案库-' + stamp.getFullYear() + pad(stamp.getMonth() + 1) + pad(stamp.getDate()) + '-' + pad(stamp.getHours()) + pad(stamp.getMinutes()) + '.json');
+            var message = '已整理 ' + payload.questions.length + ' 道题，其中 ' + payload.answered + ' 道有可确认答案' + (payload.filled ? '，补全 ' + payload.filled + ' 道' : '') + (payload.conflicts ? '，' + payload.conflicts + ' 道答案不一致已保留原记录' : '') + (payload.persisted ? '' : '，本地保存未确认');
+            bankStatus(message);
+            toast(message);
+            log(message, 'success');
+        } catch (error) {
+            var fail = error.bankCode || 'unknown';
+            var text = fail === 'cancelled' ? '已停止整理' : fail === 'login' ? '请先登录拼题 A' : fail === 'permission' ? '当前题集无法访问' : fail === 'account-changed' ? '账号已变化，已停止' : fail === 'rate-limit' ? '平台限流，请稍后重试' : fail === 'empty' ? '当前题集没有可整理的格式题' : fail === 'not-ended' ? '题集尚未结束，暂不整理答案' : '答案整理失败：' + fail;
             bankStatus(text);
             toast(text);
             log(text, 'warning');
@@ -4629,8 +4891,9 @@ return module.exports; } catch (unavailable) { return null; } })();
             style.textContent = '#pta-root .pta-bank-beta{margin:10px 0 8px;padding:10px;border:1px solid var(--pta-line);border-radius:12px;background:var(--pta-panel)}#pta-root .pta-bank-head{margin-bottom:6px}#pta-root .pta-bank-actions{display:flex;gap:8px;align-items:center;margin-top:8px}#pta-root .pta-bank-actions .pta-secondary{flex:1}';
             document.head.appendChild(style);
         }
-        var scan = document.getElementById('pta-bank-scan'), stop = document.getElementById('pta-bank-stop');
+        var scan = document.getElementById('pta-bank-scan'), answers = document.getElementById('pta-bank-answers'), stop = document.getElementById('pta-bank-stop');
         if (scan) scan.addEventListener('click', function (event) { event.stopPropagation(); scanAndDownloadQuestionBank(); });
+        if (answers) answers.addEventListener('click', function (event) { event.stopPropagation(); organizeCurrentBankAnswers(); });
         if (stop) stop.addEventListener('click', function (event) { event.stopPropagation(); stopQuestionBankScan(); });
         syncQuestionBankBeta(true);
     }
@@ -4656,8 +4919,8 @@ return module.exports; } catch (unavailable) { return null; } })();
                     <button id="pta-start" class="pta-primary">开始解题</button>
                     <div class="pta-bank-beta" id="pta-bank-beta">
                         <div class="pta-bank-head"><strong>当前题集下载（Beta）</strong></div>
-                        <p class="pta-help">仅下载当前打开的题集。JSON 只保留题干、选项、代码块和图片链接。不提交答案，不读取标准答案，不上传。</p>
-                        <div class="pta-bank-actions"><button id="pta-bank-scan" type="button" class="pta-secondary" disabled>下载当前题集</button><button id="pta-bank-stop" type="button" class="pta-link-btn" hidden>停止</button></div>
+                        <p class="pta-help">仅处理当前打开的题集。下载 JSON 只保留题干、选项、代码块和图片链接。题集结束后可整理题干和可确认答案，并按题面合并到本地答案库。不提交答案，不读取标准答案，不上传。</p>
+                        <div class="pta-bank-actions"><button id="pta-bank-scan" type="button" class="pta-secondary" disabled>下载当前题集</button><button id="pta-bank-answers" type="button" class="pta-secondary" disabled>整理当前题集答案</button><button id="pta-bank-stop" type="button" class="pta-link-btn" hidden>停止</button></div>
                         <div id="pta-bank-status" class="pta-help" role="status">请先进入一个题集</div>
                     </div>
                     <button id="pta-assistance-clear" type="button" class="pta-link-btn">清除本页解析</button>

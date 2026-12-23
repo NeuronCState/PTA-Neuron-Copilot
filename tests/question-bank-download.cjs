@@ -7,7 +7,7 @@ const beta = fs.readFileSync('PNC-2.2.0-beta.1.user.js', 'utf8');
 
 assert.match(official, /^\/\/ @version\s+2\.2\.0$/m);
 assert.doesNotMatch(official, /pta-bank-scan|pnc-question-bank-v1|下载当前题集/);
-assert.match(beta, /^\/\/ @version\s+2\.2\.0-beta\.4$/m);
+assert.match(beta, /^\/\/ @version\s+2\.2\.0-beta\.5$/m);
 assert.match(beta, /id="pta-bank-scan"/);
 assert.match(beta, /下载当前题集/);
 assert.match(beta, /bindQuestionBankBeta\(\)/);
@@ -176,6 +176,7 @@ assert.equal(simple.content, undefined);
     assert.equal(harness.requests.some(path => path.includes('/api/problem-sets/22/')), false);
     assert.equal(harness.requests.some(path => path.includes('standard-answers')), false);
     assert.equal(harness.requests.some(path => path.includes('exam-submissions')), false);
+    assert.equal(harness.requests.some(path => path.includes('last-submissions') || path.includes('problem-status')), false);
     const exported = JSON.parse(await harness.blob().text());
     assert.deepEqual(Object.keys(exported), ['problemSetId', 'name', 'questions']);
     assert.equal(exported.problemSetId, '11');
