@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PTA-Neuron-Copilot
 // @namespace    https://pintia.cn/
-// @version      2.2.0-beta.1
-// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.1 增加扫描并批量下载当前账号可访问题库中的格式化题目。
+// @version      2.2.0-beta.2
+// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.2 仅支持下载当前题集的简单题目 JSON。
 // @author       NeuronCState
 // @match        https://pintia.cn/*
 // @homepageURL  https://neuroncstate.github.io/PTA-Neuron-Copilot/
@@ -4363,13 +4363,16 @@ return module.exports; } catch (unavailable) { return null; } })();
     }
 
     // BEGIN question bank download beta
-    // Read-only scan of the signed-in account's accessible problem sets.
-    // Downloads formatted question JSON locally. No submissions, no standard answers, no upload.
+    // Download only the problem set currently open in this tab.
+    // Local simple JSON: stem, choices, code blocks, image URLs. No answers, no upload.
     var BANK_FORMAT_TYPES = ['TRUE_OR_FALSE','MULTIPLE_CHOICE','MULTIPLE_CHOICE_MORE_THAN_ONE_ANSWER','FILL_IN_THE_BLANK','FILL_IN_THE_BLANK_FOR_PROGRAMMING','CODE_COMPLETION','PROGRAMMING','SQL_PROGRAMMING'];
-    var BANK_SKIP_TYPES = ['MULTIPLE_FILE','SUBJECTIVE'];
     var questionBankBeta = { running: false, controller: null, generation: 0 };
     function bankFailure(code) { var error = new Error(code); error.bankCode = code; return error; }
     function bankStatus(text) { var el = document.getElementById('pta-bank-status'); if (el) el.textContent = text; }
+    function currentBankSetId() {
+        var match = String(location.pathname || '').match(/^\/problem-sets\/(\d{1,25})(?:\/|$)/);
+        return match ? match[1] : '';
+    }
     function bankAlive(job) {
         if (!questionBankBeta.running || job.generation !== questionBankBeta.generation || job.controller.signal.aborted) throw bankFailure('cancelled');
     }
@@ -4383,10 +4386,6 @@ return module.exports; } catch (unavailable) { return null; } })();
     }
     function bankAllowedPath(url) {
         if (url.origin !== 'https://pintia.cn') return false;
-        if (url.pathname === '/api/problem-sets') {
-            var keys = Array.from(url.searchParams.keys());
-            return keys.length === 3 && url.searchParams.get('filter') === '{}' && /^\d+$/.test(url.searchParams.get('page') || '') && url.searchParams.get('limit') === '30';
-        }
         if (/^\/api\/problem-sets\/\d{1,25}\/(exams|problem-summaries)$/.test(url.pathname)) return url.search === '';
         if (/^\/api\/problem-sets\/\d{1,25}\/exam-problems$/.test(url.pathname)) {
             var type = url.searchParams.get('problem_type');
@@ -4439,163 +4438,138 @@ return module.exports; } catch (unavailable) { return null; } })();
         if (!exam || typeof exam.userId !== 'string' || !/^\d{1,25}$/.test(exam.userId) || typeof exam.id !== 'string' || !/^\d{1,25}$/.test(exam.id)) throw bankFailure('identity-unknown');
         if (exam.problemSetId !== undefined && exam.problemSetId !== setId) throw bankFailure('identity-unknown');
         if (set && set.id !== undefined && set.id !== setId) throw bankFailure('identity-unknown');
-        return { owner: exam.userId, examId: exam.id };
+        return { owner: exam.userId, examId: exam.id, name: set && typeof set.name === 'string' ? set.name.trim().slice(0, 300) : '' };
     }
-    function bankBlankCount(config, type) {
-        if (!/^FILL_IN_THE_BLANK/.test(type) || !config || typeof config !== 'object') return 0;
-        var keys = ['numberOfBlanks', 'blankCount', 'blanks'];
-        for (var i = 0; i < keys.length; i++) {
-            var value = config[keys[i]];
-            if (Number.isInteger(value) && value >= 1 && value <= 100) return value;
-            if (Array.isArray(value) && value.length >= 1 && value.length <= 100) return value.length;
-        }
-        return 0;
+    function bankImageUrl(setId, problemId, src) {
+        if (typeof src !== 'string' || !src.trim()) return '';
+        var value = src.trim();
+        if (/^https:\/\/pintia\.cn\//.test(value)) return value;
+        if (value.indexOf('~/') === 0) value = value.slice(2);
+        if (!/^[A-Za-z0-9._-]{1,180}$/.test(value) || !problemId) return '';
+        return 'https://pintia.cn/problem-sets/' + setId + '/problems/' + problemId + '/files/' + value;
     }
-    function bankQuestionRecord(raw, type) {
+    function bankSimpleQuestion(raw, type, setId) {
         if (!raw || typeof raw.id !== 'string' || !/^\d{1,25}$/.test(raw.id) || raw.type !== type || typeof raw.content !== 'string' || !raw.content.trim() || raw.content.length > 200000) throw bankFailure('invalid-question');
-        var choices = [], examples = [], blankCount = 0, configRoot = raw.problemConfig;
+        var problemId = typeof raw.problemId === 'string' && /^\d{1,25}$/.test(raw.problemId) ? raw.problemId : raw.id;
+        var choices = [], configRoot = raw.problemConfig;
         if (configRoot && typeof configRoot === 'object' && !Array.isArray(configRoot)) Object.keys(configRoot).forEach(function (key) {
             if (!/^(trueOrFalse|multipleChoice|multipleChoiceMoreThanOneAnswer|fillInTheBlank|fillInTheBlankForProgramming|codeCompletion|programming|sqlProgramming)ProblemConfig$/.test(key)) return;
-            var value = configRoot[key]; if (!value || typeof value !== 'object') return;
-            if (!blankCount) blankCount = bankBlankCount(value, type);
-            if (Array.isArray(value.choices)) {
-                if (choices.length || value.choices.length > 100) throw bankFailure('invalid-options');
-                choices = value.choices.map(function (choice) {
-                    if (typeof choice === 'string' && choice.length <= 50000) return { content: choice, label: '' };
-                    if (choice && typeof choice.content === 'string' && choice.content.length <= 50000) return { content: choice.content, label: typeof choice.label === 'string' ? choice.label.slice(0, 10) : '' };
-                    throw bankFailure('invalid-options');
-                });
-            }
-            if (Array.isArray(value.exampleTestDatas)) {
-                if (value.exampleTestDatas.length > 50) throw bankFailure('too-large');
-                examples = value.exampleTestDatas.map(function (example) {
-                    if (!example || typeof example.input !== 'string' || typeof example.output !== 'string' || example.input.length > 50000 || example.output.length > 50000) throw bankFailure('invalid-examples');
-                    return { input: example.input, output: example.output };
-                });
-            }
+            var value = configRoot[key]; if (!value || typeof value !== 'object' || !Array.isArray(value.choices)) return;
+            if (choices.length || value.choices.length > 100) throw bankFailure('invalid-options');
+            choices = value.choices.map(function (choice) {
+                if (typeof choice === 'string' && choice.length <= 50000) return choice;
+                if (choice && typeof choice.content === 'string' && choice.content.length <= 50000) return choice.content;
+                throw bankFailure('invalid-options');
+            });
         });
         if (/^MULTIPLE_CHOICE/.test(type) && choices.length < 2) throw bankFailure('missing-options');
-        return { id: raw.id, type: type, title: typeof raw.title === 'string' ? raw.title.slice(0, 300) : '', content: raw.content, choices: choices, examples: examples, blankCount: blankCount };
+        var images = [], code = [], stem = raw.content;
+        stem = stem.replace(/!\[[^\]]*]\(([^)]+)\)/g, function (_, src) {
+            var url = bankImageUrl(setId, problemId, src); if (url && images.indexOf(url) < 0) images.push(url); return '';
+        });
+        stem = stem.replace(/<img\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi, function (_, src) {
+            var url = bankImageUrl(setId, problemId, src); if (url && images.indexOf(url) < 0) images.push(url); return '';
+        });
+        stem = stem.replace(/```[^\n`]*\n?([\s\S]*?)```/g, function (_, block) {
+            var text = String(block || '').replace(/^\n+|\n+$/g, '');
+            if (text) code.push(text);
+            return '\n';
+        });
+        stem = stem.replace(/@@\[]\(\d+\)/g, '____').replace(/~?@\[]\(\d+\)/g, '');
+        if (choices.length) stem = stem.replace(/(?:^|\n)\s*[A-H][\.、．]\s*.+$/gm, '');
+        stem = stem.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+        if (!stem && typeof raw.title === 'string') stem = raw.title.trim();
+        var question = { type: type, stem: stem };
+        if (choices.length) question.choices = choices;
+        if (code.length) question.code = code;
+        if (images.length) question.images = images;
+        return question;
     }
-    function bankCollection(data, type, expected, seen) {
+    function bankCollection(data, type, expected, seen, setId) {
         if (!data || !Array.isArray(data.problemSetProblems) || data.problemSetProblems.length !== expected) throw bankFailure('incomplete');
         return data.problemSetProblems.map(function (raw) {
-            var question = bankQuestionRecord(raw, type);
-            if (seen.has(question.id)) throw bankFailure('duplicate-question');
-            seen.add(question.id);
-            return question;
+            if (!raw || typeof raw.id !== 'string' || seen.has(raw.id)) throw bankFailure('duplicate-question');
+            seen.add(raw.id);
+            return bankSimpleQuestion(raw, type, setId);
         });
     }
-    async function listBankProblemSets(job) {
-        var rows = [], seen = new Set(), total = null;
-        for (var page = 0; page < 50; page++) {
-            var data = await bankGET(job, '/api/problem-sets?filter=' + encodeURIComponent('{}') + '&page=' + page + '&limit=30');
-            if (!Array.isArray(data.problemSets) || !Number.isInteger(data.total) || data.total < 0) throw bankFailure('invalid-data');
-            if (total === null) total = data.total; else if (total !== data.total) throw bankFailure('pagination');
-            for (var i = 0; i < data.problemSets.length; i++) {
-                var raw = data.problemSets[i];
-                if (!raw || typeof raw.id !== 'string' || !/^\d{1,25}$/.test(raw.id) || typeof raw.name !== 'string' || !raw.name.trim() || seen.has(raw.id)) throw bankFailure('pagination');
-                seen.add(raw.id);
-                rows.push({ id: raw.id, name: raw.name.trim().slice(0, 300) });
-            }
-            bankStatus('已扫描题集目录 ' + rows.length + '/' + total);
-            if (rows.length === total) return rows;
-            if (rows.length > total || !data.problemSets.length) throw bankFailure('pagination');
-        }
-        throw bankFailure('pagination');
-    }
-    async function downloadBankSet(job, item, owner) {
-        var examData = await bankGET(job, '/api/problem-sets/' + item.id + '/exams');
-        var identity = bankIdentity(examData, item.id);
-        if (owner && identity.owner !== owner) throw bankFailure('account-changed');
-        var summary = await bankGET(job, '/api/problem-sets/' + item.id + '/problem-summaries');
+    async function downloadCurrentBankSet(job, setId) {
+        var examData = await bankGET(job, '/api/problem-sets/' + setId + '/exams');
+        var identity = bankIdentity(examData, setId);
+        var summary = await bankGET(job, '/api/problem-sets/' + setId + '/problem-summaries');
         var types = summary.summaries;
         if (!types || typeof types !== 'object' || Array.isArray(types)) throw bankFailure('invalid-summary');
-        var questions = [], seen = new Set(), skippedTypes = [], count = 0;
+        var questions = [], seen = new Set(), count = 0;
         Object.keys(types).forEach(function (type) {
             if (!types[type] || !Number.isInteger(types[type].total) || types[type].total < 0) throw bankFailure('invalid-summary');
-            if (BANK_FORMAT_TYPES.indexOf(type) < 0) {
-                if (types[type].total) skippedTypes.push({ type: type, total: types[type].total, reason: BANK_SKIP_TYPES.indexOf(type) >= 0 ? 'unsupported-format' : 'unknown-type' });
-                return;
-            }
-            count += types[type].total;
+            if (BANK_FORMAT_TYPES.indexOf(type) >= 0) count += types[type].total;
         });
-        if (count > 2000) throw bankFailure('too-large');
+        if (count < 1 || count > 2000) throw bankFailure(count > 2000 ? 'too-large' : 'empty');
         for (var i = 0; i < BANK_FORMAT_TYPES.length; i++) {
             var type = BANK_FORMAT_TYPES[i];
             if (!types[type] || !types[type].total) continue;
-            var data = await bankGET(job, '/api/problem-sets/' + item.id + '/exam-problems?problem_type=' + encodeURIComponent(type));
-            questions = questions.concat(bankCollection(data, type, types[type].total, seen));
+            bankStatus('正在读取' + type + '…');
+            var data = await bankGET(job, '/api/problem-sets/' + setId + '/exam-problems?problem_type=' + encodeURIComponent(type));
+            questions = questions.concat(bankCollection(data, type, types[type].total, seen, setId));
         }
-        var check = bankIdentity(await bankGET(job, '/api/problem-sets/' + item.id + '/exams'), item.id);
+        var check = bankIdentity(await bankGET(job, '/api/problem-sets/' + setId + '/exams'), setId);
         if (check.owner !== identity.owner || check.examId !== identity.examId) throw bankFailure('account-changed');
-        return { owner: identity.owner, set: { id: item.id, name: item.name, examId: identity.examId, questionCount: questions.length, skippedTypes: skippedTypes, questions: questions } };
+        return { problemSetId: setId, name: identity.name, questions: questions };
     }
-    function bankFileName(date) {
+    function bankFileName(setId, date) {
         var stamp = date || new Date();
         function pad(n) { return String(n).padStart(2, '0'); }
-        return 'PNC-题库-' + stamp.getFullYear() + pad(stamp.getMonth() + 1) + pad(stamp.getDate()) + '-' + pad(stamp.getHours()) + pad(stamp.getMinutes()) + '.json';
+        return 'PNC-题集-' + setId + '-' + stamp.getFullYear() + pad(stamp.getMonth() + 1) + pad(stamp.getDate()) + '-' + pad(stamp.getHours()) + pad(stamp.getMinutes()) + '.json';
     }
-    function downloadBankFile(payload) {
+    function downloadBankFile(payload, setId) {
         var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
         if (blob.size > 32 * 1024 * 1024) throw bankFailure('too-large');
         var link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
-        link.download = bankFileName();
+        link.download = bankFileName(setId);
         link.rel = 'noopener';
         document.body.appendChild(link);
         link.click();
         link.remove();
         setTimeout(function () { URL.revokeObjectURL(link.href); }, 1000);
     }
+    function syncQuestionBankBeta(resetStatus) {
+        var scan = document.getElementById('pta-bank-scan');
+        var setId = currentBankSetId();
+        if (scan) scan.disabled = questionBankBeta.running || !setId;
+        if (resetStatus && !questionBankBeta.running) bankStatus(setId ? '当前题集可下载' : '请先进入一个题集');
+    }
     async function scanAndDownloadQuestionBank() {
         if (questionBankBeta.running) return;
-        if (location.origin !== 'https://pintia.cn') { toast('请在拼题 A 页面使用题库下载'); return; }
-        if (!confirm('将扫描当前账号可访问的全部题集，并下载其中的格式化题目到本地 JSON。不会提交答案，不会读取标准答案，也不会上传。是否开始？')) return;
+        var setId = currentBankSetId();
+        if (location.origin !== 'https://pintia.cn' || !setId) { bankStatus('请先进入一个题集'); toast('请先进入一个题集'); return; }
         questionBankBeta.running = true;
         questionBankBeta.generation++;
-        var job = { generation: questionBankBeta.generation, controller: new AbortController(), nextStart: 0 };
+        var job = { generation: questionBankBeta.generation, controller: new AbortController(), nextStart: 0, setId: setId };
         questionBankBeta.controller = job.controller;
         var scanButton = document.getElementById('pta-bank-scan'), stopButton = document.getElementById('pta-bank-stop');
         if (scanButton) scanButton.disabled = true;
         if (stopButton) stopButton.hidden = false;
-        bankStatus('正在扫描题集目录…');
-        var payload = { format: 'pnc-question-bank-v1', exportedAt: new Date().toISOString(), scope: 'current-account-accessible-problem-sets', owner: null, setCount: 0, questionCount: 0, sets: [], skipped: [] };
+        bankStatus('正在下载当前题集…');
         try {
-            var sets = await listBankProblemSets(job);
-            payload.setCount = sets.length;
-            for (var i = 0; i < sets.length; i++) {
-                bankAlive(job);
-                bankStatus('正在下载 ' + (i + 1) + '/' + sets.length + '：' + sets[i].name);
-                try {
-                    var result = await downloadBankSet(job, sets[i], payload.owner);
-                    if (!payload.owner) payload.owner = result.owner;
-                    payload.sets.push(result.set);
-                    payload.questionCount += result.set.questionCount;
-                } catch (error) {
-                    var code = error.bankCode || 'unknown';
-                    if (['login', 'account-changed', 'cancelled', 'rate-limit'].indexOf(code) >= 0) throw error;
-                    payload.skipped.push({ id: sets[i].id, name: sets[i].name, reason: code });
-                }
-            }
-            if (!payload.sets.length) throw bankFailure(payload.skipped.length ? 'no-readable-sets' : 'empty');
-            downloadBankFile(payload);
-            var message = '已下载 ' + payload.sets.length + ' 个题集、' + payload.questionCount + ' 道格式题';
-            if (payload.skipped.length) message += '；跳过 ' + payload.skipped.length + ' 个题集';
+            var payload = await downloadCurrentBankSet(job, setId);
+            if (currentBankSetId() !== setId) throw bankFailure('cancelled');
+            downloadBankFile(payload, setId);
+            var message = '已下载当前题集 ' + payload.questions.length + ' 道题';
             bankStatus(message);
             toast(message);
             log(message, 'success');
         } catch (error) {
             var fail = error.bankCode || 'unknown';
-            var text = fail === 'cancelled' ? '已停止扫描' : fail === 'login' ? '请先登录拼题 A' : fail === 'account-changed' ? '账号已变化，已停止' : fail === 'rate-limit' ? '平台限流，请稍后重试' : fail === 'no-readable-sets' ? '没有可下载的题集' : '题库下载失败：' + fail;
+            var text = fail === 'cancelled' ? '已停止下载' : fail === 'login' ? '请先登录拼题 A' : fail === 'permission' ? '当前题集无法访问' : fail === 'account-changed' ? '账号已变化，已停止' : fail === 'rate-limit' ? '平台限流，请稍后重试' : fail === 'empty' ? '当前题集没有可下载的格式题' : '题集下载失败：' + fail;
             bankStatus(text);
             toast(text);
-            log(text, fail === 'cancelled' ? 'warning' : 'warning');
+            log(text, 'warning');
         } finally {
             questionBankBeta.running = false;
             questionBankBeta.controller = null;
-            if (scanButton) scanButton.disabled = false;
             if (stopButton) stopButton.hidden = true;
+            syncQuestionBankBeta();
         }
     }
     function stopQuestionBankScan() {
@@ -4613,6 +4587,7 @@ return module.exports; } catch (unavailable) { return null; } })();
         var scan = document.getElementById('pta-bank-scan'), stop = document.getElementById('pta-bank-stop');
         if (scan) scan.addEventListener('click', function (event) { event.stopPropagation(); scanAndDownloadQuestionBank(); });
         if (stop) stop.addEventListener('click', function (event) { event.stopPropagation(); stopQuestionBankScan(); });
+        syncQuestionBankBeta(true);
     }
     // END question bank download beta
 
@@ -4635,10 +4610,10 @@ return module.exports; } catch (unavailable) { return null; } })();
                     <button id="pta-review-exit" type="button" class="pta-link-btn" hidden>退出复习（Beta）</button>
                     <button id="pta-start" class="pta-primary">开始解题</button>
                     <div class="pta-bank-beta" id="pta-bank-beta">
-                        <div class="pta-bank-head"><strong>题库下载（Beta）</strong></div>
-                        <p class="pta-help">扫描当前账号可访问的全部题集，把判断、选择、填空、程序填空、函数、编程和 SQL 题按格式下载为本地 JSON。不提交答案，不读取标准答案，不上传。</p>
-                        <div class="pta-bank-actions"><button id="pta-bank-scan" type="button" class="pta-secondary">扫描并下载</button><button id="pta-bank-stop" type="button" class="pta-link-btn" hidden>停止</button></div>
-                        <div id="pta-bank-status" class="pta-help" role="status">尚未扫描</div>
+                        <div class="pta-bank-head"><strong>当前题集下载（Beta）</strong></div>
+                        <p class="pta-help">仅下载当前打开的题集。JSON 只保留题干、选项、代码块和图片链接。不提交答案，不读取标准答案，不上传。</p>
+                        <div class="pta-bank-actions"><button id="pta-bank-scan" type="button" class="pta-secondary" disabled>下载当前题集</button><button id="pta-bank-stop" type="button" class="pta-link-btn" hidden>停止</button></div>
+                        <div id="pta-bank-status" class="pta-help" role="status">请先进入一个题集</div>
                     </div>
                     <button id="pta-assistance-clear" type="button" class="pta-link-btn">清除本页解析</button>
                     <div class="pta-log-head"><strong>运行记录</strong><span id="pta-log-count">0</span><button id="pta-copy-compiler-backup" type="button" class="pta-link-btn" hidden>切换前代码</button><button id="pta-log-clear" class="pta-link-btn pta-log-clear">清空</button></div>
@@ -5699,6 +5674,7 @@ return module.exports; } catch (unavailable) { return null; } })();
         if (!force && location.href === spaObservedURL) return;
         spaObservedURL = location.href;
         if(typeof panelRouteChanged==='function')panelRouteChanged();
+        if(typeof syncQuestionBankBeta==='function')syncQuestionBankBeta(true);
         trackCatalogueVisit();
         if(typeof stopReviewWork==='function'){if(reviewHub.busy)reviewHub.autoKey='';stopReviewWork();}
         state.routeRevision = (state.routeRevision || 0) + 1;

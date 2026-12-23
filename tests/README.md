@@ -60,9 +60,9 @@ Run `node tests/universal-protocol.cjs`, `node tests/universal-chain.cjs`, `node
 
 输入框配对（beta.3）：`node tests/helper-pairing.cjs` 覆盖菜单可信入口模型、取消/无效输入、公钥校验、GM 持久化、撤销与替换竞态。仅模拟，不代表管理器实机验证。
 
-## PNC 2.2.0-beta.1 question bank download
+## PNC 2.2.0-beta.2 current problem set download
 
-Run `node tests/question-bank-download.cjs` and `node --check 'PNC-2.2.0-beta.1.user.js'`. These checks cover beta metadata, official 2.2.0 files remaining unchanged, formatted question parsing, skipped unreadable sets, local JSON download, and absence of standard-answer or submission requests. They are mocked same-origin API tests, not an authenticated PTA scan.
+Run `node tests/question-bank-download.cjs` and `node --check 'PNC-2.2.0-beta.1.user.js'`. These checks cover beta metadata, official 2.2.0 files remaining unchanged, the download button staying disabled outside a problem set, simple JSON fields, image URL rewriting, and absence of catalogue-wide, standard-answer, or submission requests. They are mocked same-origin API tests, not an authenticated PTA download.
 
 ## PNC 2.1.0 / Helper 1.0.0
 

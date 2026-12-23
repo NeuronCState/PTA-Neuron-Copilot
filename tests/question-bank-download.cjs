@@ -6,17 +6,16 @@ const official = fs.readFileSync('PNC.user.js', 'utf8');
 const beta = fs.readFileSync('PNC-2.2.0-beta.1.user.js', 'utf8');
 
 assert.match(official, /^\/\/ @version\s+2\.2\.0$/m);
-assert.doesNotMatch(official, /pta-bank-scan|pnc-question-bank-v1/);
-assert.match(beta, /^\/\/ @version\s+2\.2\.0-beta\.1$/m);
-assert.match(beta, /@updateURL\s+https:\/\/raw\.githubusercontent\.com\/NeuronCState\/PTA-Neuron-Copilot\/cursor\/question-bank-download-beta-0068\/PNC-2\.2\.0-beta\.1\.user\.js/);
+assert.doesNotMatch(official, /pta-bank-scan|pnc-question-bank-v1|下载当前题集/);
+assert.match(beta, /^\/\/ @version\s+2\.2\.0-beta\.2$/m);
 assert.match(beta, /id="pta-bank-scan"/);
+assert.match(beta, /下载当前题集/);
 assert.match(beta, /bindQuestionBankBeta\(\)/);
-assert.doesNotMatch(beta, /standard-answers/);
-
 const start = beta.indexOf('    // BEGIN question bank download beta');
 const end = beta.indexOf('    // END question bank download beta');
 assert.ok(start >= 0 && end > start, 'beta bank module markers missing');
 const moduleSource = beta.slice(start, end);
+assert.doesNotMatch(moduleSource, /standard-answers|listBankProblemSets|\/api\/problem-sets\?filter/);
 
 function jsonResponse(data, status = 200) {
     const body = Buffer.from(JSON.stringify(data));
@@ -41,12 +40,12 @@ function jsonResponse(data, status = 200) {
     };
 }
 
-function makeHarness(routes) {
+function makeHarness(routes, pathname = '/problem-sets/11/exam/problems/type/2') {
     const requests = [];
     const downloads = [];
     let lastBlob = null;
-    const status = { textContent: '尚未扫描' };
-    const scan = { disabled: false, addEventListener() {} };
+    const status = { textContent: '请先进入一个题集' };
+    const scan = { disabled: true, addEventListener() {} };
     const stop = { hidden: true, addEventListener() {} };
     const elements = {
         'pta-bank-status': status,
@@ -71,10 +70,9 @@ function makeHarness(routes) {
         Blob,
         setTimeout,
         clearTimeout,
-        confirm: () => true,
         toast() {},
         log() {},
-        location: { origin: 'https://pintia.cn' },
+        location: { origin: 'https://pintia.cn', pathname },
         document: {
             getElementById: id => elements[id] || null,
             createElement(tag) {
@@ -91,7 +89,6 @@ function makeHarness(routes) {
             head: { appendChild() {} },
             body: { appendChild() {} }
         },
-        URL,
         fetch: async (href) => {
             const url = new URL(href);
             requests.push(url.pathname + url.search);
@@ -112,41 +109,40 @@ function makeHarness(routes) {
     URL.revokeObjectURL = () => {};
     context.globalThis = context;
     vm.createContext(context);
-    vm.runInContext(moduleSource + '\nthis.scanAndDownloadQuestionBank = scanAndDownloadQuestionBank; this.bankQuestionRecord = bankQuestionRecord; this.bankAllowedPath = bankAllowedPath; this.bankCollection = bankCollection;', context);
+    vm.runInContext(moduleSource + '\nthis.scanAndDownloadQuestionBank = scanAndDownloadQuestionBank; this.bankSimpleQuestion = bankSimpleQuestion; this.bankAllowedPath = bankAllowedPath; this.syncQuestionBankBeta = syncQuestionBankBeta; this.currentBankSetId = currentBankSetId;', context);
     return { context, requests, downloads, status, scan, stop, blob: () => lastBlob };
 }
 
-assert.equal(makeHarness({}).context.bankAllowedPath(new URL('https://pintia.cn/api/problem-sets?filter=%7B%7D&page=0&limit=30')), true);
+assert.equal(makeHarness({}).context.bankAllowedPath(new URL('https://pintia.cn/api/problem-sets/11/exam-problems?problem_type=MULTIPLE_CHOICE')), true);
+assert.equal(makeHarness({}).context.bankAllowedPath(new URL('https://pintia.cn/api/problem-sets?filter=%7B%7D&page=0&limit=30')), false);
 assert.equal(makeHarness({}).context.bankAllowedPath(new URL('https://pintia.cn/api/problem-sets/12/standard-answers?problem_type=MULTIPLE_CHOICE')), false);
-assert.equal(makeHarness({}).context.bankAllowedPath(new URL('https://evil.example/api/problem-sets')), false);
 
-const choice = makeHarness({}).context.bankQuestionRecord({
-    id: '101',
+const simple = makeHarness({}).context.bankSimpleQuestion({
+    id: '1001',
+    problemId: '9001',
     type: 'MULTIPLE_CHOICE',
-    title: '示例选择',
-    content: '1+1=?',
-    problemConfig: { multipleChoiceProblemConfig: { choices: [{ label: 'A', content: '1' }, { label: 'B', content: '2' }] } },
-    answer: 'B',
-    standardAnswer: 'B'
-}, 'MULTIPLE_CHOICE');
-assert.deepEqual(choice.choices.map(item => item.label), ['A', 'B']);
-assert.equal(choice.answer, undefined);
-assert.equal(choice.standardAnswer, undefined);
-
-assert.throws(() => makeHarness({}).context.bankQuestionRecord({
-    id: '102', type: 'MULTIPLE_CHOICE', title: '缺选项', content: '题干', problemConfig: {}
-}, 'MULTIPLE_CHOICE'), /missing-options/);
+    title: '看图题',
+    content: '输出结果是（）。@[](1)\n\n![demo.png](~/468fa384-2ad6-4fb8-9fec-f285e9b6dce3.png)\n```\nint a=1;\n```\nA. 1\nB. 2\n',
+    problemConfig: { multipleChoiceProblemConfig: { choices: ['1', '2'] } },
+    answer: 'A'
+}, 'MULTIPLE_CHOICE', '11');
+assert.equal(simple.stem, '输出结果是（）。');
+assert.deepEqual(Array.from(simple.choices), ['1', '2']);
+assert.deepEqual(Array.from(simple.code), ['int a=1;']);
+assert.deepEqual(Array.from(simple.images), ['https://pintia.cn/problem-sets/11/problems/9001/files/468fa384-2ad6-4fb8-9fec-f285e9b6dce3.png']);
+assert.equal(simple.answer, undefined);
+assert.equal(simple.content, undefined);
 
 (async () => {
+    const offSet = makeHarness({}, '/');
+    offSet.context.syncQuestionBankBeta(true);
+    assert.equal(offSet.scan.disabled, true);
+    assert.equal(offSet.status.textContent, '请先进入一个题集');
+    await offSet.context.scanAndDownloadQuestionBank();
+    assert.equal(offSet.downloads.length, 0);
+
     const routes = {
-        '/api/problem-sets?filter=%7B%7D&page=0&limit=30': {
-            total: 2,
-            problemSets: [
-                { id: '11', name: '可读题集' },
-                { id: '22', name: '无权限题集' }
-            ]
-        },
-        '/api/problem-sets/11/exams': { exam: { id: '901', userId: '77', problemSetId: '11' }, problemSet: { id: '11' } },
+        '/api/problem-sets/11/exams': { exam: { id: '901', userId: '77', problemSetId: '11' }, problemSet: { id: '11', name: '当前题集' } },
         '/api/problem-sets/11/problem-summaries': {
             summaries: {
                 MULTIPLE_CHOICE: { total: 1 },
@@ -156,42 +152,42 @@ assert.throws(() => makeHarness({}).context.bankQuestionRecord({
         },
         '/api/problem-sets/11/exam-problems?problem_type=MULTIPLE_CHOICE': {
             problemSetProblems: [{
-                id: '1001', type: 'MULTIPLE_CHOICE', title: '选择', content: '题干',
+                id: '1001', problemId: '9001', type: 'MULTIPLE_CHOICE', title: '选择',
+                content: '题干@[](1)\nA. 甲\nB. 乙\n',
                 problemConfig: { multipleChoiceProblemConfig: { choices: ['甲', '乙'] } },
                 answer: 'A'
             }]
         },
         '/api/problem-sets/11/exam-problems?problem_type=PROGRAMMING': {
             problemSetProblems: [{
-                id: '1002', type: 'PROGRAMMING', title: '编程', content: '编写程序',
+                id: '1002', problemId: '9002', type: 'PROGRAMMING', title: '编程',
+                content: '编写程序\n```in\n1\n```\n',
                 problemConfig: { programmingProblemConfig: { exampleTestDatas: [{ input: '1', output: '2' }] } }
             }]
-        },
-        '/api/problem-sets/22/exams': jsonResponse({ error: 'denied' }, 403)
+        }
     };
     const harness = makeHarness(routes);
+    harness.context.syncQuestionBankBeta(true);
+    assert.equal(harness.scan.disabled, false);
     await harness.context.scanAndDownloadQuestionBank();
     assert.equal(harness.downloads.length, 1);
-    assert.match(harness.downloads[0].name, /^PNC-题库-\d{8}-\d{4}\.json$/);
+    assert.match(harness.downloads[0].name, /^PNC-题集-11-\d{8}-\d{4}\.json$/);
+    assert.equal(harness.requests.some(path => path.includes('/api/problem-sets?')), false);
+    assert.equal(harness.requests.some(path => path.includes('/api/problem-sets/22/')), false);
     assert.equal(harness.requests.some(path => path.includes('standard-answers')), false);
     assert.equal(harness.requests.some(path => path.includes('exam-submissions')), false);
-    assert.match(harness.status.textContent, /已下载 1 个题集、2 道格式题/);
-    assert.match(harness.status.textContent, /跳过 1 个题集/);
     const exported = JSON.parse(await harness.blob().text());
-    assert.equal(exported.format, 'pnc-question-bank-v1');
-    assert.equal(exported.questionCount, 2);
-    assert.equal(exported.sets[0].questions[0].answer, undefined);
-    assert.equal(exported.sets[0].skippedTypes[0].type, 'SUBJECTIVE');
-    assert.equal(exported.skipped[0].id, '22');
+    assert.deepEqual(Object.keys(exported), ['problemSetId', 'name', 'questions']);
+    assert.equal(exported.problemSetId, '11');
+    assert.equal(exported.name, '当前题集');
+    assert.equal(exported.questions.length, 2);
+    assert.equal(exported.questions[0].stem, '题干');
+    assert.deepEqual(Array.from(exported.questions[0].choices), ['甲', '乙']);
+    assert.deepEqual(Array.from(exported.questions[1].code), ['1']);
+    assert.equal(exported.questions[0].answer, undefined);
+    assert.match(harness.status.textContent, /已下载当前题集 2 道题/);
 
-    const login = makeHarness({
-        '/api/problem-sets?filter=%7B%7D&page=0&limit=30': jsonResponse({ error: 'login' }, 401)
-    });
-    await login.context.scanAndDownloadQuestionBank();
-    assert.equal(login.downloads.length, 0);
-    assert.equal(login.status.textContent, '请先登录拼题 A');
-
-    console.log('PASS beta bank scan downloads formatted questions, skips unreadable sets, and never requests answers');
+    console.log('PASS current-set download writes simple JSON and stays off outside a problem set');
 })().catch(error => {
     console.error(error);
     process.exit(1);
