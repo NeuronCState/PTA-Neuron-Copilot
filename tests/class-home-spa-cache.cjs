@@ -48,5 +48,21 @@ function changeHref(h,href){const url=new URL(href);h.ctx.location.href=url.href
  const miss=harness({total:9,storage:new Map([[KEY,JSON.stringify(incomplete)]]),session:new Map()});
  miss.advance(60000);await miss.flush(miss.api.loadClassCatalogue());
  assert.ok(miss.calls.some(c=>c.url.pathname==='/api/problem-sets'));
- console.log('PASS: same-view SPA changes keep the catalogue, leaving the view still clears it, and unverified class groups no longer force a full directory reread');
+
+ const exam=harness({total:9,storage:new Map([[KEY,storage.get(KEY)]]),session:new Map()});
+ exam.advance(60000);exam.ctx.location.pathname='/problem-sets/2/exam/problems/type/1';exam.ctx.location.href='https://pintia.cn/problem-sets/2/exam/problems/type/1';
+ exam.ctx.homePull.open=true;exam.ctx.homePull.path=exam.ctx.location.pathname;
+ exam.api.trackCatalogueVisit();exam.api.catalogueVisits.ids.set('5',Date.now());
+ await exam.flush(exam.api.loadClassCatalogue());
+ assert.equal(exam.calls.some(c=>c.url.pathname==='/api/problem-sets'),false);
+ assert.deepEqual(exam.calls.filter(c=>c.url.pathname.endsWith('/exams')).map(c=>c.url.pathname.split('/')[3]),['2']);
+ assert.equal(exam.calls.filter(c=>c.url.pathname.endsWith('/problem-status')).length,1);
+ assert.equal(exam.api.catalogueVisits.ids.has('5'),true);
+ assert.match(exam.api.catalogueState.message,/仅同步当前题集/);
+ const before=exam.calls.length;const other=exam.api.catalogueState.rows.find(r=>r.id==='5').metrics.answered;
+ await exam.flush(exam.ctx.syncCurrentCatalogueSet());
+ assert.equal(exam.calls.length-before,2);assert.ok(exam.calls.slice(before).every(c=>c.url.pathname.includes('/2')));
+ assert.equal(exam.api.catalogueState.rows.find(r=>r.id==='5').metrics.answered,other);
+ assert.match(exam.api.catalogueState.message,/已同步当前题集/);
+ console.log('PASS: same-view SPA changes keep the catalogue, leaving the view still clears it, unverified class groups reuse the snapshot, and an open exam syncs only the current set');
 })().catch(e=>{console.error(e);process.exitCode=1});

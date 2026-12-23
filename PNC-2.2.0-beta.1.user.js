@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PTA-Neuron-Copilot
 // @namespace    https://pintia.cn/
-// @version      2.2.0-beta.3
-// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.3 仅支持下载当前题集的简单题目 JSON，并减少题集目录的重复读取。
+// @version      2.2.0-beta.4
+// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.4 支持下载当前题集，并在作答页只同步当前题集进度。
 // @author       NeuronCState
 // @match        https://pintia.cn/*
 // @homepageURL  https://neuroncstate.github.io/PTA-Neuron-Copilot/
@@ -3049,11 +3049,18 @@ return module.exports; } catch (unavailable) { return null; } })();
         homePull.fold.inert=!homePull.open;homePull.fold.setAttribute('aria-hidden',String(!homePull.open));
         if(!homePull.open){if(homePull.fold.contains(document.activeElement))homePull.button.focus();pauseClassCatalogue();return;}
         var identity=getVerifiedCatalogueIdentity();
-        if(catalogueState.rows.length&&catalogueState.status==='ready'&&identity){refreshClassHome();return;}
+        var currentId=currentExamSetId();
+        if(currentId&&catalogueState.rows.some(function(row){return row.id===currentId;})&&(catalogueState.status==='ready'||catalogueState.status==='partial')&&(identity||catalogueState.cacheVerified)){
+            refreshClassHome();syncCurrentCatalogueSet();return;
+        }
         // Reuse the visited-set refresh path rather than refreshing unrelated sets.
         trackCatalogueVisit();var match=location.pathname.match(/^\/problem-sets\/(\d+)/);
         if(match){catalogueVisits.ids.set(match[1],Date.now());catalogueSaveVisits();}
         loadClassCatalogue();
+    }
+    function currentExamSetId(){
+        var match=String(location.pathname||'').match(/^\/problem-sets\/(\d{1,25})\/exam(?:\/|$)/);
+        return match?match[1]:'';
     }
     function syncHomePull(view,expanded){
         var answer=homePullRoute(),home=catalogueRoute(location.pathname);
@@ -3481,8 +3488,13 @@ return module.exports; } catch (unavailable) { return null; } })();
         var stored=cataloguePersistence.stored,snapshot=(stored&&stored.snapshot)||catalogueCache.snapshot,owner=stored&&stored.owner||catalogueCache.owner;
         if(!snapshot||!snapshot.complete){job.cacheMissReason='目录缓存缺失或不完整';return false;}
         if(snapshot.at>Date.now()||Date.now()-snapshot.at>24*60*60*1000){job.cacheMissReason='目录缓存已过期';return false;}
-        var rows=catalogueSnapshotRows(snapshot),visits=new Map(catalogueVisits.ids);
+        var rows=catalogueSnapshotRows(snapshot),visits=new Map(catalogueVisits.ids),currentId=currentExamSetId();
         if(!rows.length||Array.from(visits.keys()).some(function(id){return !rows.some(function(row){return row.id===id;});})){job.cacheMissReason='访问的题集未在完整缓存中';return false;}
+        // Inside an exam, refresh only the set currently open. Other visit marks wait until the class home.
+        if(currentId){
+            if(!rows.some(function(row){return row.id===currentId;})){job.cacheMissReason='当前题集未在完整缓存中';return false;}
+            visits=new Map([[currentId,catalogueVisits.ids.get(currentId)||Date.now()]]);
+        }
         var queue=[],seen=new Set();groupCatalogueRows(rows).groups.forEach(function(group){group.items.forEach(function(item){if(visits.has(item.id)&&!seen.has(item.id)){seen.add(item.id);queue.push(item);}});});
         // Even a homepage-only reload needs a fresh account proof before disk
         // data can be shown. This single GET is not a progress/directory refresh.
@@ -3533,8 +3545,40 @@ return module.exports; } catch (unavailable) { return null; } })();
         // Preserve the original directory timestamp: a progress update is not a directory refresh.
         if(catalogueCache.snapshot){catalogueCache.snapshot.rows=rows.map(catalogueStoredMetadata).filter(Boolean);schedulePersistentCatalogueCache();}
         job.selectiveHandled=true;job.selectiveFailures=failed;
-        catalogueState.message='缓存目录 '+rows.length+' 个；仅更新访问过的题集 '+updated+'/'+queue.length+'。'+(failed?' '+failed+' 个更新未成功，保留旧缓存，可重试。':'其他题集使用历史缓存。');
+        catalogueState.message=currentId?('缓存目录 '+rows.length+' 个；仅同步当前题集'+(failed?'未成功，保留旧缓存，可重试。':'。其他题集使用历史缓存。')):('缓存目录 '+rows.length+' 个；仅更新访问过的题集 '+updated+'/'+queue.length+'。'+(failed?' '+failed+' 个更新未成功，保留旧缓存，可重试。':'其他题集使用历史缓存。'));
         return true;
+    }
+    async function syncCurrentCatalogueSet(){
+        var id=currentExamSetId(),item=catalogueState.rows.find(function(row){return row.id===id;});
+        if(!id||!item||catalogueState.job||catalogueState.suspended||!cataloguePanelActive())return;
+        var job={controller:new AbortController(),deadline:Date.now()+30000,timer:null,run:catalogueState.run,userId:catalogueCache.owner||null,forceRefresh:true,pauseUntil:0,rateRetries:0,probedExams:new Map()};
+        catalogueState.job=job;job.timer=setTimeout(function(){job.controller.abort();},30000);
+        var previous={metrics:item.metrics,at:item.metricsAt,cached:item.metricsCached,note:item.metricsNote,state:item.metricsState};
+        item.metricsState='loading';catalogueState.message='正在同步当前题集…';refreshClassHome();
+        try{
+            var exam=await catalogueAPI(job,'/api/problem-sets/'+id+'/exams');catalogueAlive(job);
+            if(!exam.exam||exam.exam.problemSetId!==id||!catalogueCacheOwner(job,exam.exam)||!/^\d{1,25}$/.test(exam.exam.id||''))throw catalogueFailure('invalid-data');
+            if(item.lifecycle==='ended'||exam.exam.ended===true){
+                item.lifecycle='ended';
+                if(exam.exam.id!==item.listedExamId){delete item.metrics;item.metricsState='unavailable';item.metricsNote='场次已变化，历史进度不再适用';}
+                else if(!catalogueCacheRead(job,item,exam.exam,true)){item.metrics=catalogueAPIMetrics(exam,null);item.metricsState=item.metrics.score===null?'unavailable':'ready';item.metricsNote='已结束，未刷新作答状态';}
+            }else{
+                var statuses=await catalogueAPI(job,'/api/exams/'+exam.exam.id+'/problem-sets/'+id+'/problem-status');catalogueAlive(job);
+                var metrics=catalogueAPIMetrics(exam,statuses);if(metrics.answered===null)throw catalogueFailure('invalid-data');
+                item.listedExamId=exam.exam.id;item.metrics=metrics;item.metricsAt=Date.now();item.metricsCached=false;item.metricsState='ready';item.metricsNote='更新于 '+new Date(item.metricsAt).toLocaleString('zh-CN',{hour12:false});catalogueCacheWrite(job,item,exam.exam);
+            }
+            catalogueLoadVisits();if(catalogueVisits.ids.has(id))catalogueConsumeVisit(id,catalogueVisits.ids.get(id));
+            catalogueState.status=catalogueState.status==='partial'?'partial':'ready';
+            catalogueState.message='已同步当前题集；其他题集使用历史缓存。';
+        }catch(error){
+            if(error.catalogueCode==='cancelled')return;
+            if(previous.metrics){item.metrics=previous.metrics;item.metricsAt=previous.at;item.metricsCached=previous.cached;item.metricsState='ready';item.metricsNote='当前题集同步未成功，保留缓存；'+catalogueErrorText(error.catalogueCode);}
+            else{item.metricsState='unavailable';item.metricsNote=catalogueErrorText(error.catalogueCode);}
+            catalogueState.message='当前题集同步未成功，其他题集仍用缓存。';
+        }finally{
+            clearTimeout(job.timer);
+            if(catalogueState.job===job){job.controller.abort();catalogueState.job=null;refreshClassHome();}
+        }
     }
     async function loadClassCatalogue(force) {
         stopClassCatalogue();
