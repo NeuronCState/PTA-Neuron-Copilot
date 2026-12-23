@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PTA-Neuron-Copilot
 // @namespace    https://pintia.cn/
-// @version      2.2.0-beta.8
-// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.8 整理当前已结束题集的题干和可确认答案。
+// @version      2.2.0-beta.9
+// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.9 整理答案时记录每次题集请求的路径和状态码。
 // @author       NeuronCState
 // @match        https://pintia.cn/*
 // @homepageURL  https://neuroncstate.github.io/PTA-Neuron-Copilot/
@@ -4420,7 +4420,10 @@ return module.exports; } catch (unavailable) { return null; } })();
         return BANK_FORMAT_TYPES.filter(function (type) { return types[type] && Number.isInteger(types[type].total) && types[type].total > 0; });
     }
     var questionBankBeta = { running: false, controller: null, generation: 0 };
-    function bankFailure(code) { var error = new Error(code); error.bankCode = code; return error; }
+    function bankFailure(code, detail) { var error = new Error(code); error.bankCode = code; if (detail) error.bankDetail = detail; return error; }
+    function bankLogRequest(status, url) {
+        log('题集请求 ' + status + ' ' + url.pathname + url.search, status >= 200 && status < 300 ? 'info' : 'warning');
+    }
     function bankStatus(text) { var el = document.getElementById('pta-bank-status'); if (el) el.textContent = text; }
     function currentBankSetId() {
         var match = String(location.pathname || '').match(/^\/problem-sets\/(\d{1,25})(?:\/|$)/);
@@ -4472,7 +4475,8 @@ return module.exports; } catch (unavailable) { return null; } })();
         try {
             var response = await fetch(url.href, { method: 'GET', credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store', headers: { Accept: 'application/json;charset=UTF-8' }, signal: controller.signal });
             bankAlive(job);
-            if (!response.ok) throw bankFailure(response.status === 401 ? 'login' : response.status === 403 ? 'permission' : response.status === 429 ? 'rate-limit' : 'http');
+            bankLogRequest(response.status, url);
+            if (!response.ok) throw bankFailure(response.status === 401 ? 'login' : response.status === 403 ? 'permission' : response.status === 429 ? 'rate-limit' : 'http', response.status + ' ' + url.pathname + url.search);
             if (response.redirected || new URL(response.url).origin !== url.origin || new URL(response.url).pathname !== url.pathname) throw bankFailure('redirect');
             if (!response.body || !response.body.getReader) throw bankFailure('unsupported-stream');
             reader = response.body.getReader();
@@ -4931,6 +4935,7 @@ return module.exports; } catch (unavailable) { return null; } })();
         } catch (error) {
             var fail = error.bankCode || 'unknown';
             var text = fail === 'cancelled' ? '已停止下载' : fail === 'login' ? '请先登录拼题 A' : fail === 'permission' ? '当前题集无法访问' : fail === 'account-changed' ? '账号已变化，已停止' : fail === 'rate-limit' ? '平台限流，请稍后重试' : fail === 'empty' ? '当前题集没有可下载的格式题' : fail === 'not-ended' ? '题集尚未结束，暂不整理答案' : '题集下载失败：' + fail;
+            if (error.bankDetail) text += '（' + error.bankDetail + '）';
             bankStatus(text);
             toast(text);
             log(text, 'warning');
@@ -4967,6 +4972,7 @@ return module.exports; } catch (unavailable) { return null; } })();
         } catch (error) {
             var fail = error.bankCode || 'unknown';
             var text = fail === 'cancelled' ? '已停止整理' : fail === 'login' ? '请先登录拼题 A' : fail === 'permission' ? '当前题集无法访问' : fail === 'account-changed' ? '账号已变化，已停止' : fail === 'rate-limit' ? '平台限流，请稍后重试' : fail === 'empty' ? '当前题集没有可整理的格式题' : fail === 'not-ended' ? '题集尚未结束，暂不整理答案' : fail === 'answers-missing' ? '已读到判对题目，但没有解析出答案' : '答案整理失败：' + fail;
+            if (error.bankDetail) text += '（' + error.bankDetail + '）';
             bankStatus(text);
             toast(text);
             log(text, 'warning');
