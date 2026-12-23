@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PTA-Neuron-Copilot
 // @namespace    https://pintia.cn/
-// @version      2.2.0-beta.10
-// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.10 让接口诊断记录整理答案时的提交请求状态。
+// @version      2.2.0-beta.11
+// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.11 显示开发者选项，并用最近作答整理答案。
 // @author       NeuronCState
 // @match        https://pintia.cn/*
 // @homepageURL  https://neuroncstate.github.io/PTA-Neuron-Copilot/
@@ -45,7 +45,7 @@ return module.exports;})();
     if (window.top !== window.self && window.name === 'pta-catalog-reader') return;
 
     // Public 2.0.0 surface: preserve stored data, but do not activate hidden features.
-    var RELEASE_FEATURES = { review: false, developer: false };
+    var RELEASE_FEATURES = { review: false, developer: true };
     var STORAGE_KEY = 'pta-auto-solver-v1';
     var PROVIDERS = {
         deepseek: {
@@ -4745,54 +4745,11 @@ return module.exports; } catch (unavailable) { return null; } })();
             return bankGET(job, '/api/problem-sets/' + setId + '/submissions?' + query);
         }
     }
-    async function bankSubmissionDetail(job, examId, submissionId) {
-        try {
-            return await bankGET(job, '/api/exams/' + examId + '/submissions/' + submissionId);
-        } catch (error) {
-            if (error.bankCode !== 'http' && error.bankCode !== 'permission') throw error;
-            return bankGET(job, '/api/submissions/' + submissionId);
-        }
-    }
     async function bankCollectSubmissionDetails(job, setId, examId, needed, detailsById) {
-        var before = '', pages = 0, fetched = new Set();
-        while (pages < 30 && bankUncovered(needed, detailsById).length) {
-            bankStatus('正在读取提交列表 ' + (pages + 1) + '…');
-            var page;
-            try { page = await bankSubmissionPage(job, setId, examId, before); }
-            catch (error) {
-                if (pages === 0 && (error.bankCode === 'http' || error.bankCode === 'permission')) break;
-                throw error;
-            }
-            var rows = page && Array.isArray(page.submissions) ? page.submissions : null;
-            if (!rows) break;
-            pages++;
-            for (var i = 0; i < rows.length && bankUncovered(needed, detailsById).length; i++) {
-                var row = rows[i];
-                var submissionId = row && bankId(row.id);
-                if (!submissionId || fetched.has(submissionId)) continue;
-                var uncovered = bankUncovered(needed, detailsById);
-                var rowProblemId = bankId(row.problemSetProblemId);
-                var related = uncovered.some(function (question) { return question.id === rowProblemId || question.type === row.problemType; });
-                if (!related) continue;
-                fetched.add(submissionId);
-                if (Array.isArray(row.submissionDetails) && row.submissionDetails.length) bankRememberDetails(row.submissionDetails, detailsById);
-                else {
-                    bankStatus('正在读取提交明细 ' + fetched.size + '…');
-                    try { bankRememberDetails(bankSubmissionDetails(await bankSubmissionDetail(job, examId, submissionId)), detailsById); }
-                    catch (error) {
-                        if (error.bankCode === 'cancelled' || error.bankCode === 'login' || error.bankCode === 'rate-limit') throw error;
-                    }
-                }
-            }
-            if (!page.hasBefore || !rows.length) break;
-            var last = rows[rows.length - 1];
-            var lastId = last && bankId(last.id);
-            if (!lastId || lastId === before) break;
-            before = lastId;
-        }
         var missing = bankUncovered(needed, detailsById);
         for (var m = 0; m < missing.length; m++) {
-            bankStatus('正在补读作答 ' + (m + 1) + '/' + missing.length + '…');
+            if (detailsById.has(missing[m].id)) continue;
+            bankStatus('正在读取' + bankTypeLabel(missing[m].type) + '作答 ' + (m + 1) + '/' + missing.length + '…');
             try { bankRememberDetails(bankSubmissionDetails(await bankLastSubmission(job, setId, missing[m].type, missing[m].id)), detailsById); }
             catch (error) {
                 if (error.bankCode === 'cancelled' || error.bankCode === 'login' || error.bankCode === 'rate-limit') throw error;

@@ -150,18 +150,12 @@ function setRoutes(setId, examId, problems, statuses, submissions) {
         { id: '1002', problemSubmissionStatus: 'PROBLEM_ACCEPTED' },
         { id: '1003', problemSubmissionStatus: 'PROBLEM_WRONG_ANSWER' }
     ], {
-        list: {
-            hasBefore: false,
-            submissions: [
-                { id: '501', problemType: 'TRUE_OR_FALSE', problemSetProblemId: '1001' },
-                { id: '502', problemType: 'MULTIPLE_CHOICE', problemSetProblemId: '1002' }
-            ]
-        },
+        list: { hasBefore: false, submissions: [] },
         details: {
-            '/api/exams/901/submissions/501': {
+            '/api/problem-sets/11/last-submissions?problemType=TRUE_OR_FALSE&problemSetProblemId=1001': {
                 submission: { status: 'WRONG_ANSWER', submissionDetails: [{ problemSetProblemId: '1001', trueOrFalseSubmissionDetail: { answer: 'FALSE' } }] }
             },
-            '/api/exams/901/submissions/502': {
+            '/api/problem-sets/11/last-submissions?problemType=MULTIPLE_CHOICE&problemSetProblemId=1002': {
                 submissionDetails: [
                     { problemSetProblemId: 1002, multipleChoiceSubmissionDetail: { answer: 1 } },
                     { problemSetProblemId: 1003, multipleChoiceSubmissionDetail: { answer: 0 } }
@@ -173,8 +167,9 @@ function setRoutes(setId, examId, problems, statuses, submissions) {
     assert.equal(first.downloads.length, 1, first.status.textContent);
     assert.match(first.downloads[0].name, /^PNC-答案库-\d{8}-\d{4}\.json$/);
     assert.equal(first.requests.some(path => path.includes('standard-answers')), false);
-    assert.equal(first.requests.filter(path => path.includes('/submissions')).length, 3);
-    assert.equal(first.requests.some(path => path.includes('last-submissions')), false);
+    assert.equal(first.requests.some(path => path.includes('/api/exams/901/submissions/')), false);
+    assert.equal(first.requests.some(path => path.includes('/api/submissions/')), false);
+    assert.equal(first.requests.filter(path => path.includes('last-submissions')).length, 2);
     assert.equal(first.requests.some(path => path.includes('MULTIPLE_CHOICE_MORE_THAN_ONE_ANSWER')), false);
     const exported = JSON.parse(await first.blob().text());
     const byStem = Object.fromEntries(exported.questions.map(row => [row.stem, row]));
@@ -195,18 +190,12 @@ function setRoutes(setId, examId, problems, statuses, submissions) {
         { id: '2002', problemSubmissionStatus: 'PROBLEM_WRONG_ANSWER' },
         { id: '2003', problemSubmissionStatus: 'PROBLEM_ACCEPTED' }
     ], {
-        list: {
-            hasBefore: false,
-            submissions: [
-                { id: '601', problemType: 'TRUE_OR_FALSE', problemSetProblemId: '2001' },
-                { id: '602', problemType: 'MULTIPLE_CHOICE', problemSetProblemId: '2003' }
-            ]
-        },
+        list: { hasBefore: false, submissions: [] },
         details: {
-            '/api/exams/902/submissions/601': {
+            '/api/problem-sets/22/last-submissions?problemType=TRUE_OR_FALSE&problemSetProblemId=2001': {
                 submission: { submissionDetails: [{ problemSetProblemId: '2001', trueOrFalseSubmissionDetail: { answer: 'TRUE' } }] }
             },
-            '/api/exams/902/submissions/602': {
+            '/api/problem-sets/22/last-submissions?problemType=MULTIPLE_CHOICE&problemSetProblemId=2003': {
                 submission: { submissionDetails: [{ problemSetProblemId: '2003', multipleChoiceSubmissionDetail: { answer: 'B' } }] }
             }
         }
@@ -256,6 +245,7 @@ function setRoutes(setId, examId, problems, statuses, submissions) {
     await denied.context.organizeCurrentBankAnswers();
     assert.equal(denied.downloads.length, 1, denied.status.textContent);
     assert.doesNotMatch(denied.status.textContent, /无法访问/);
+    assert.equal(denied.requests.some(path => path.includes('/api/exams/903/submissions/') || path.includes('/api/submissions/')), false);
     const recovered = JSON.parse(await denied.blob().text());
     const recoveredByStem = Object.fromEntries(recovered.questions.map(row => [row.stem, row]));
     assert.deepEqual(recoveredByStem['地球是圆的。'].answer, ['T']);
