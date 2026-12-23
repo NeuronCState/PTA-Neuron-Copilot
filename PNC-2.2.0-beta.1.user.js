@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PTA-Neuron-Copilot
 // @namespace    https://pintia.cn/
-// @version      2.2.0-beta.7
-// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.7 整理当前已结束题集的题干和可确认答案。
+// @version      2.2.0-beta.8
+// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.8 整理当前已结束题集的题干和可确认答案。
 // @author       NeuronCState
 // @match        https://pintia.cn/*
 // @homepageURL  https://neuroncstate.github.io/PTA-Neuron-Copilot/
@@ -4774,7 +4774,10 @@ return module.exports; } catch (unavailable) { return null; } })();
                 if (Array.isArray(row.submissionDetails) && row.submissionDetails.length) bankRememberDetails(row.submissionDetails, detailsById);
                 else {
                     bankStatus('正在读取提交明细 ' + fetched.size + '…');
-                    bankRememberDetails(bankSubmissionDetails(await bankSubmissionDetail(job, examId, submissionId)), detailsById);
+                    try { bankRememberDetails(bankSubmissionDetails(await bankSubmissionDetail(job, examId, submissionId)), detailsById); }
+                    catch (error) {
+                        if (error.bankCode === 'cancelled' || error.bankCode === 'login' || error.bankCode === 'rate-limit') throw error;
+                    }
                 }
             }
             if (!page.hasBefore || !rows.length) break;
@@ -4786,7 +4789,10 @@ return module.exports; } catch (unavailable) { return null; } })();
         var missing = bankUncovered(needed, detailsById);
         for (var m = 0; m < missing.length; m++) {
             bankStatus('正在补读作答 ' + (m + 1) + '/' + missing.length + '…');
-            bankRememberDetails(bankSubmissionDetails(await bankLastSubmission(job, setId, missing[m].type, missing[m].id)), detailsById);
+            try { bankRememberDetails(bankSubmissionDetails(await bankLastSubmission(job, setId, missing[m].type, missing[m].id)), detailsById); }
+            catch (error) {
+                if (error.bankCode === 'cancelled' || error.bankCode === 'login' || error.bankCode === 'rate-limit') throw error;
+            }
         }
     }
     function bankMergeRecords(previous, incoming) {

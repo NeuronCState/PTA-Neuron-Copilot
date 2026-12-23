@@ -214,6 +214,45 @@ function setRoutes(setId, examId, problems, statuses, submissions) {
     assert.equal(merged.filled, 1);
     assert.equal(second.requests.some(path => path.includes('/api/problem-sets/11/')), false);
 
+    const denied = makeHarness(setRoutes('33', '903', {
+        tf: { id: '3001', problemId: '7001', type: 'TRUE_OR_FALSE', title: '判断', content: '地球是圆的。', problemConfig: { trueOrFalseProblemConfig: { choices: ['T', 'F'] } } },
+        choice: [
+            { id: '3002', problemId: '7002', type: 'MULTIPLE_CHOICE', title: '选择', content: '选出正确项', problemConfig: { multipleChoiceProblemConfig: { choices: ['甲', '乙'] } } },
+            { id: '3003', problemId: '7003', type: 'MULTIPLE_CHOICE', title: '错选', content: '另一道选择题', problemConfig: { multipleChoiceProblemConfig: { choices: ['左', '右'] } } }
+        ]
+    }, [
+        { id: '3001', problemSubmissionStatus: 'PROBLEM_ACCEPTED' },
+        { id: '3002', problemSubmissionStatus: 'PROBLEM_ACCEPTED' },
+        { id: '3003', problemSubmissionStatus: 'PROBLEM_WRONG_ANSWER' }
+    ], {
+        list: {
+            hasBefore: false,
+            submissions: [
+                { id: '701', problemType: 'TRUE_OR_FALSE', problemSetProblemId: '3001' },
+                { id: '702', problemType: 'MULTIPLE_CHOICE', problemSetProblemId: '3002' }
+            ]
+        },
+        details: {
+            '/api/exams/903/submissions/701': jsonResponse({ error: 'denied' }, 403),
+            '/api/submissions/701': jsonResponse({ error: 'denied' }, 403),
+            '/api/exams/903/submissions/702': jsonResponse({ error: 'denied' }, 403),
+            '/api/submissions/702': jsonResponse({ error: 'denied' }, 403),
+            '/api/problem-sets/33/last-submissions?problemType=TRUE_OR_FALSE&problemSetProblemId=3001': {
+                submission: { submissionDetails: [{ problemSetProblemId: '3001', trueOrFalseSubmissionDetail: { answer: 'TRUE' } }] }
+            },
+            '/api/problem-sets/33/last-submissions?problemType=MULTIPLE_CHOICE&problemSetProblemId=3002': {
+                submission: { submissionDetails: [{ problemSetProblemId: '3002', multipleChoiceSubmissionDetail: { answer: 1 } }] }
+            }
+        }
+    }), '/problem-sets/33/exam');
+    await denied.context.organizeCurrentBankAnswers();
+    assert.equal(denied.downloads.length, 1, denied.status.textContent);
+    assert.doesNotMatch(denied.status.textContent, /无法访问/);
+    const recovered = JSON.parse(await denied.blob().text());
+    const recoveredByStem = Object.fromEntries(recovered.questions.map(row => [row.stem, row]));
+    assert.deepEqual(recoveredByStem['地球是圆的。'].answer, ['T']);
+    assert.deepEqual(recoveredByStem['选出正确项'].answer, ['乙']);
+
     console.log('PASS ended-set answers merge by stem and keep wrong choices unknown');
 })().catch(error => {
     console.error(error);
