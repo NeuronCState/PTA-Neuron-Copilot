@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PTA-Neuron-Copilot
 // @namespace    https://pintia.cn/
-// @version      2.2.0-beta.9
-// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.9 整理答案时记录每次题集请求的路径和状态码。
+// @version      2.2.0-beta.10
+// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.10 让接口诊断记录整理答案时的提交请求状态。
 // @author       NeuronCState
 // @match        https://pintia.cn/*
 // @homepageURL  https://neuroncstate.github.io/PTA-Neuron-Copilot/
@@ -5704,8 +5704,12 @@ return module.exports; } catch (unavailable) { return null; } })();
         if(u.origin!=='https://pintia.cn' || u.username || u.password) return null;
         var path=u.pathname;
         var known=/^\/api\/problem-sets(?:\/\d+\/(?:exams|exam-problem-types|exam-problem-status|exam-problem-list|exam-problems(?:\/\d+)?))?$/.test(path) || /^\/api\/exams\/\d+\/problem-sets\/\d+\/problem-status$/.test(path);
+        var answerRead=/^\/api\/problem-sets\/\d{1,25}\/(?:last-submissions|submissions)$/.test(path) || /^\/api\/exams\/\d{1,25}\/problem-sets\/\d{1,25}\/submissions$/.test(path) || /^\/api\/(?:exams\/\d{1,25}\/)?submissions\/\d{1,25}$/.test(path);
         var structureOnly=false;
-        if(!known){
+        if(answerRead){
+            known=true;
+            structureOnly=true;
+        }else if(!known){
             // Discovery is limited to fixed problem-related path words. No arbitrary
             // URL segments, account/auth endpoints, headers or response bodies.
             var tail=path.match(/^\/api\/problem-sets\/\d{1,25}\/(.+)$/);

@@ -7,6 +7,14 @@ const beta = fs.readFileSync('PNC-2.2.0-beta.1.user.js', 'utf8');
 assert.doesNotMatch(official, /pta-bank-answers|整理当前题集答案|pnc-question-bank-answers-v1/);
 assert.match(beta, /id="pta-bank-answers"/);
 
+const diagnostic = beta.slice(beta.indexOf('    var apiDiagnostics ='), beta.indexOf('    // Opt-in diagnostics:'));
+const diagnosticContext = { Set, WeakMap, URL };
+vm.createContext(diagnosticContext);
+vm.runInContext(diagnostic, diagnosticContext);
+assert.equal(diagnosticContext.apiDiagnosticTarget('/api/problem-sets/11/last-submissions?problemType=MULTIPLE_CHOICE&problemSetProblemId=1002', 'GET').structureOnly, true);
+assert.equal(diagnosticContext.apiDiagnosticTarget('/api/exams/901/submissions/502', 'GET').structureOnly, true);
+assert.equal(diagnosticContext.apiDiagnosticTarget('/api/exams/901/problem-sets/11/submissions?limit=200', 'GET').structureOnly, true);
+
 const start = beta.indexOf('    // BEGIN question bank download beta');
 const end = beta.indexOf('    // END question bank download beta');
 const moduleSource = beta.slice(start, end);
