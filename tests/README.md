@@ -60,6 +60,10 @@ Run `node tests/universal-protocol.cjs`, `node tests/universal-chain.cjs`, `node
 
 输入框配对（beta.3）：`node tests/helper-pairing.cjs` 覆盖菜单可信入口模型、取消/无效输入、公钥校验、GM 持久化、撤销与替换竞态。仅模拟，不代表管理器实机验证。
 
+## PNC 2.2.0-beta.1 question bank download
+
+Run `node tests/question-bank-download.cjs` and `node --check 'PNC-2.2.0-beta.1.user.js'`. These checks cover beta metadata, official 2.2.0 files remaining unchanged, formatted question parsing, skipped unreadable sets, local JSON download, and absence of standard-answer or submission requests. They are mocked same-origin API tests, not an authenticated PTA scan.
+
 ## PNC 2.1.0 / Helper 1.0.0
 
 Current install artifacts are `PNC.user.js` and `PNC Helper.user.js`. Run `notification-release.cjs` for formal metadata and embedded-module consistency. `notification-targets.cjs` covers one-item notifications, canonical PTA destinations, multiple rounds, tags and deduplication in both Helper modes. `universal-transport.cjs` covers the signed window/DOM compatibility paths. These remain simulated API checks; actual OS notification click, manager upgrades and sleep/restart behavior require device acceptance. Historical fixture tests may skip when their private inputs are unavailable; report those separately from passes.
