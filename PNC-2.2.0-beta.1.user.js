@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PTA-Neuron-Copilot
 // @namespace    https://pintia.cn/
-// @version      2.2.0-beta.11
-// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.11 显示开发者选项，并用最近作答整理答案。
+// @version      2.2.0-beta.12
+// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.12 按原文保留最近作答里的长题号。
 // @author       NeuronCState
 // @match        https://pintia.cn/*
 // @homepageURL  https://neuroncstate.github.io/PTA-Neuron-Copilot/
@@ -4491,7 +4491,7 @@ return module.exports; } catch (unavailable) { return null; } })();
             var bytes = new Uint8Array(size), offset = 0;
             parts.forEach(function (chunk) { bytes.set(chunk, offset); offset += chunk.byteLength; });
             var data;
-            try { data = JSON.parse(new TextDecoder().decode(bytes)); } catch (_) { throw bankFailure('invalid-json'); }
+            try { data = JSON.parse(bankQuoteLargeIds(new TextDecoder().decode(bytes))); } catch (_) { throw bankFailure('invalid-json'); }
             if (!data || typeof data !== 'object' || Array.isArray(data)) throw bankFailure('invalid-data');
             return data;
         } catch (error) {
@@ -4643,20 +4643,21 @@ return module.exports; } catch (unavailable) { return null; } })();
             return singleIndex >= 0 ? [singleIndex] : null;
         }
         if (type === 'MULTIPLE_CHOICE_MORE_THAN_ONE_ANSWER') {
-            var many = detail.multipleChoiceMoreThanOneAnswerSubmissionDetail && detail.multipleChoiceMoreThanOneAnswerSubmissionDetail.answers;
+            var manyDetail = detail.multipleChoiceMoreThanOneAnswerSubmissionDetail || detail.multiple_choice_more_than_one_answer_submission_detail;
+            var many = manyDetail && manyDetail.answers;
             if (!Array.isArray(many) || !many.length || many.length > 100) return null;
             var indexes = many.map(function (value) { return bankChoiceIndex(value, choices); });
             if (indexes.some(function (index) { return index < 0; }) || new Set(indexes).size !== indexes.length) return null;
             return indexes.sort(function (a, b) { return a - b; });
         }
         if (type === 'FILL_IN_THE_BLANK' || type === 'FILL_IN_THE_BLANK_FOR_PROGRAMMING') {
-            var blanks = type === 'FILL_IN_THE_BLANK' ? detail.fillInTheBlankSubmissionDetail : detail.fillInTheBlankForProgrammingSubmissionDetail;
+            var blanks = type === 'FILL_IN_THE_BLANK' ? (detail.fillInTheBlankSubmissionDetail || detail.fill_in_the_blank_submission_detail) : (detail.fillInTheBlankForProgrammingSubmissionDetail || detail.fill_in_the_blank_for_programming_submission_detail);
             var answers = blanks && blanks.answers;
             if (!Array.isArray(answers) || !answers.length || answers.length > 100) return null;
             if (!answers.every(function (value) { return typeof value === 'string' && value.trim() !== '' && value.length <= 20000; })) return null;
             return answers.map(function (value) { return value.trim(); });
         }
-        var program = type === 'CODE_COMPLETION' ? detail.codeCompletionSubmissionDetail : type === 'SQL_PROGRAMMING' ? detail.sqlProgrammingSubmissionDetail : detail.programmingSubmissionDetail;
+        var program = type === 'CODE_COMPLETION' ? (detail.codeCompletionSubmissionDetail || detail.code_completion_submission_detail) : type === 'SQL_PROGRAMMING' ? (detail.sqlProgrammingSubmissionDetail || detail.sql_programming_submission_detail) : (detail.programmingSubmissionDetail || detail.programming_submission_detail);
         if (program && typeof program.program === 'string' && program.program.trim() && program.program.length <= 200000) return program.program;
         return null;
     }
@@ -4691,6 +4692,31 @@ return module.exports; } catch (unavailable) { return null; } })();
         });
         if (map.size !== expectedIds.size) throw bankFailure('invalid-status');
         return map;
+    }
+    function bankQuoteLargeIds(text) {
+        var out = '', inString = false, escape = false;
+        for (var i = 0; i < text.length; i++) {
+            var ch = text[i];
+            if (inString) {
+                out += ch;
+                if (escape) escape = false;
+                else if (ch === '\\') escape = true;
+                else if (ch === '"') inString = false;
+                continue;
+            }
+            if (ch === '"') { inString = true; out += ch; continue; }
+            if (ch >= '0' && ch <= '9') {
+                var j = i + 1;
+                while (j < text.length && text[j] >= '0' && text[j] <= '9') j++;
+                var digits = text.slice(i, j), prev = out.replace(/\s+$/, '').slice(-1);
+                if (digits.length >= 16 && digits.length <= 25 && text[j] !== '.' && (prev === ':' || prev === '[' || prev === ',')) out += '"' + digits + '"';
+                else out += digits;
+                i = j - 1;
+                continue;
+            }
+            out += ch;
+        }
+        return out;
     }
     function bankId(value) {
         if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return String(value);

@@ -7,7 +7,7 @@ const beta = fs.readFileSync('PNC-2.2.0-beta.1.user.js', 'utf8');
 
 assert.match(official, /^\/\/ @version\s+2\.2\.0$/m);
 assert.doesNotMatch(official, /pta-bank-scan|pnc-question-bank-v1|下载当前题集/);
-assert.match(beta, /^\/\/ @version\s+2\.2\.0-beta\.11$/m);
+assert.match(beta, /^\/\/ @version\s+2\.2\.0-beta\.12$/m);
 assert.match(beta, /var RELEASE_FEATURES = \{ review: false, developer: true \}/);
 assert.match(official, /var RELEASE_FEATURES = \{ review: false, developer: false \}/);
 assert.match(beta, /id="pta-bank-scan"/);

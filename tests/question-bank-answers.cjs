@@ -21,7 +21,7 @@ const moduleSource = beta.slice(start, end);
 assert.doesNotMatch(moduleSource, /standard-answers/);
 
 function jsonResponse(data, status = 200) {
-    const body = Buffer.from(JSON.stringify(data));
+    const body = Buffer.from(data && data.raw ? data.raw : JSON.stringify(data));
     return {
         ok: status >= 200 && status < 300,
         status,
@@ -250,6 +250,26 @@ function setRoutes(setId, examId, problems, statuses, submissions) {
     const recoveredByStem = Object.fromEntries(recovered.questions.map(row => [row.stem, row]));
     assert.deepEqual(recoveredByStem['地球是圆的。'].answer, ['T']);
     assert.deepEqual(recoveredByStem['选出正确项'].answer, ['乙']);
+
+    const longId = '2130828370781822979';
+    const raw = makeHarness({
+        '/api/problem-sets/44/exams': {
+            exam: { id: '904', userId: '77', problemSetId: '44', ended: true },
+            problemSet: { id: '44', name: '长题号', endAt: ended }
+        },
+        '/api/problem-sets/44/problem-summaries': { summaries: { PROGRAMMING: { total: 1 } } },
+        '/api/problem-sets/44/exam-problems?problem_type=PROGRAMMING': {
+            problemSetProblems: [{ id: longId, problemId: '9009', type: 'PROGRAMMING', title: '编程', content: '编写程序' }]
+        },
+        '/api/exams/904/problem-sets/44/problem-status': { problemStatus: [{ id: longId, problemSubmissionStatus: 'PROBLEM_ACCEPTED' }] },
+        ['/api/problem-sets/44/last-submissions?problemType=PROGRAMMING&problemSetProblemId=' + longId]: {
+            raw: '{"submission":{"problemSetProblemId":' + longId + ',"submissionDetails":[{"problemSetProblemId":' + longId + ',"programmingSubmissionDetail":{"program":"int main(){}"}}]}}'
+        }
+    }, '/problem-sets/44/exam');
+    await raw.context.organizeCurrentBankAnswers();
+    assert.equal(raw.downloads.length, 1, raw.status.textContent);
+    const rawExport = JSON.parse(await raw.blob().text());
+    assert.equal(rawExport.questions[0].answer, 'int main(){}');
 
     console.log('PASS ended-set answers merge by stem and keep wrong choices unknown');
 })().catch(error => {
