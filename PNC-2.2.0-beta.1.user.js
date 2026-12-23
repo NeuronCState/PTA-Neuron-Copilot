@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PTA-Neuron-Copilot
 // @namespace    https://pintia.cn/
-// @version      2.2.0-beta.5
-// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.5 可整理当前已结束题集的题干和可确认答案，并按题面匹配。
+// @version      2.2.0-beta.6
+// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.6 按提交列表整理当前已结束题集的题干和可确认答案。
 // @author       NeuronCState
 // @match        https://pintia.cn/*
 // @homepageURL  https://neuroncstate.github.io/PTA-Neuron-Copilot/
@@ -4413,6 +4413,12 @@ return module.exports; } catch (unavailable) { return null; } })();
     // A separate visible action, only after the set has ended, stores recoverable
     // correct answers locally and matches questions by stem and choices.
     var BANK_FORMAT_TYPES = ['TRUE_OR_FALSE','MULTIPLE_CHOICE','MULTIPLE_CHOICE_MORE_THAN_ONE_ANSWER','FILL_IN_THE_BLANK','FILL_IN_THE_BLANK_FOR_PROGRAMMING','CODE_COMPLETION','PROGRAMMING','SQL_PROGRAMMING'];
+    function bankTypeLabel(type) {
+        return { TRUE_OR_FALSE: '判断题', MULTIPLE_CHOICE: '单选题', MULTIPLE_CHOICE_MORE_THAN_ONE_ANSWER: '多选题', FILL_IN_THE_BLANK: '填空题', FILL_IN_THE_BLANK_FOR_PROGRAMMING: '程序填空题', CODE_COMPLETION: '函数题', PROGRAMMING: '编程题', SQL_PROGRAMMING: 'SQL题' }[type] || type;
+    }
+    function bankPresentTypes(types) {
+        return BANK_FORMAT_TYPES.filter(function (type) { return types[type] && Number.isInteger(types[type].total) && types[type].total > 0; });
+    }
     var questionBankBeta = { running: false, controller: null, generation: 0 };
     function bankFailure(code) { var error = new Error(code); error.bankCode = code; return error; }
     function bankStatus(text) { var el = document.getElementById('pta-bank-status'); if (el) el.textContent = text; }
@@ -4445,6 +4451,12 @@ return module.exports; } catch (unavailable) { return null; } })();
             var problemId = url.searchParams.get('problemSetProblemId');
             return keys === 'problemSetProblemId,problemType' && BANK_FORMAT_TYPES.indexOf(problemType) >= 0 && /^\d{1,25}$/.test(problemId || '');
         }
+        if (/^\/api\/(?:exams\/\d{1,25}\/problem-sets\/\d{1,25}|problem-sets\/\d{1,25})\/submissions$/.test(url.pathname)) {
+            var listKeys = Array.from(url.searchParams.keys()).sort().join(',');
+            var before = url.searchParams.get('before');
+            return (listKeys === 'limit' || listKeys === 'before,limit') && url.searchParams.get('limit') === '200' && (before === null || /^\d{1,25}$/.test(before));
+        }
+        if (/^\/api\/exams\/\d{1,25}\/submissions\/\d{1,25}$/.test(url.pathname) || /^\/api\/submissions\/\d{1,25}$/.test(url.pathname)) return url.search === '';
         return false;
     }
     async function bankGET(job, path) {
@@ -4452,7 +4464,7 @@ return module.exports; } catch (unavailable) { return null; } })();
         var url = new URL(path, 'https://pintia.cn');
         if (location.origin !== 'https://pintia.cn' || !bankAllowedPath(url)) throw bankFailure('invalid-route');
         while (Date.now() < job.nextStart) { await bankWait(job, job.nextStart - Date.now()); bankAlive(job); }
-        job.nextStart = Date.now() + 350;
+        job.nextStart = Date.now() + (job.gap || 350);
         var controller = new AbortController(), reader = null;
         var abort = function () { controller.abort(); if (reader) reader.cancel().catch(function () {}); };
         job.controller.signal.addEventListener('abort', abort, { once: true });
@@ -4563,10 +4575,10 @@ return module.exports; } catch (unavailable) { return null; } })();
             if (BANK_FORMAT_TYPES.indexOf(type) >= 0) count += types[type].total;
         });
         if (count < 1 || count > 2000) throw bankFailure(count > 2000 ? 'too-large' : 'empty');
-        for (var i = 0; i < BANK_FORMAT_TYPES.length; i++) {
-            var type = BANK_FORMAT_TYPES[i];
-            if (!types[type] || !types[type].total) continue;
-            bankStatus('正在读取' + type + '…');
+        var present = bankPresentTypes(types);
+        for (var i = 0; i < present.length; i++) {
+            var type = present[i];
+            bankStatus('正在读取' + bankTypeLabel(type) + '…');
             var data = await bankGET(job, '/api/problem-sets/' + setId + '/exam-problems?problem_type=' + encodeURIComponent(type));
             questions = questions.concat(bankCollection(data, type, types[type].total, seen, setId));
         }
@@ -4659,10 +4671,12 @@ return module.exports; } catch (unavailable) { return null; } })();
     }
     function bankStatusMap(data, expectedIds) {
         var rows = data && data.problemStatus;
-        if (!Array.isArray(rows) || rows.length !== expectedIds.size) throw bankFailure('invalid-status');
+        if (!Array.isArray(rows)) throw bankFailure('invalid-status');
         var map = new Map();
         rows.forEach(function (row) {
-            if (!row || typeof row.id !== 'string' || !expectedIds.has(row.id) || map.has(row.id)) throw bankFailure('invalid-status');
+            if (!row || typeof row.id !== 'string' || !/^\d{1,25}$/.test(row.id)) throw bankFailure('invalid-status');
+            if (!expectedIds.has(row.id)) return;
+            if (map.has(row.id)) throw bankFailure('invalid-status');
             if (['PROBLEM_NO_ANSWER', 'PROBLEM_SUBMITTED', 'PROBLEM_ACCEPTED', 'PROBLEM_WRONG_ANSWER'].indexOf(row.problemSubmissionStatus) < 0) throw bankFailure('invalid-status');
             map.set(row.id, row.problemSubmissionStatus);
         });
@@ -4683,6 +4697,68 @@ return module.exports; } catch (unavailable) { return null; } })();
     }
     async function bankLastSubmission(job, setId, type, problemId) {
         return bankGET(job, '/api/problem-sets/' + setId + '/last-submissions?problemType=' + encodeURIComponent(type) + '&problemSetProblemId=' + encodeURIComponent(problemId));
+    }
+    function bankRememberDetails(details, detailsById) {
+        (details || []).forEach(function (detail) {
+            if (detail && typeof detail.problemSetProblemId === 'string' && !detailsById.has(detail.problemSetProblemId)) detailsById.set(detail.problemSetProblemId, detail);
+        });
+    }
+    function bankUncovered(needed, detailsById) {
+        return needed.filter(function (question) { return !detailsById.has(question.id); });
+    }
+    async function bankSubmissionPage(job, setId, examId, before) {
+        var query = 'limit=200' + (before ? '&before=' + encodeURIComponent(before) : '');
+        try {
+            return await bankGET(job, '/api/exams/' + examId + '/problem-sets/' + setId + '/submissions?' + query);
+        } catch (error) {
+            if (error.bankCode !== 'http' && error.bankCode !== 'permission') throw error;
+            return bankGET(job, '/api/problem-sets/' + setId + '/submissions?' + query);
+        }
+    }
+    async function bankSubmissionDetail(job, examId, submissionId) {
+        try {
+            return await bankGET(job, '/api/exams/' + examId + '/submissions/' + submissionId);
+        } catch (error) {
+            if (error.bankCode !== 'http' && error.bankCode !== 'permission') throw error;
+            return bankGET(job, '/api/submissions/' + submissionId);
+        }
+    }
+    async function bankCollectSubmissionDetails(job, setId, examId, needed, detailsById) {
+        var before = '', pages = 0, fetched = new Set();
+        while (pages < 30 && bankUncovered(needed, detailsById).length) {
+            bankStatus('正在读取提交列表 ' + (pages + 1) + '…');
+            var page;
+            try { page = await bankSubmissionPage(job, setId, examId, before); }
+            catch (error) {
+                if (pages === 0 && (error.bankCode === 'http' || error.bankCode === 'permission')) break;
+                throw error;
+            }
+            var rows = page && Array.isArray(page.submissions) ? page.submissions : null;
+            if (!rows) break;
+            pages++;
+            for (var i = 0; i < rows.length && bankUncovered(needed, detailsById).length; i++) {
+                var row = rows[i];
+                if (!row || typeof row.id !== 'string' || !/^\d{1,25}$/.test(row.id) || fetched.has(row.id)) continue;
+                var uncovered = bankUncovered(needed, detailsById);
+                var related = uncovered.some(function (question) { return question.id === row.problemSetProblemId || question.type === row.problemType; });
+                if (!related) continue;
+                fetched.add(row.id);
+                if (Array.isArray(row.submissionDetails) && row.submissionDetails.length) bankRememberDetails(row.submissionDetails, detailsById);
+                else {
+                    bankStatus('正在读取提交明细 ' + fetched.size + '…');
+                    bankRememberDetails(bankSubmissionDetails(await bankSubmissionDetail(job, examId, row.id)), detailsById);
+                }
+            }
+            if (!page.hasBefore || !rows.length) break;
+            var last = rows[rows.length - 1];
+            if (!last || typeof last.id !== 'string' || last.id === before) break;
+            before = last.id;
+        }
+        var missing = bankUncovered(needed, detailsById);
+        for (var m = 0; m < missing.length; m++) {
+            bankStatus('正在补读作答 ' + (m + 1) + '/' + missing.length + '…');
+            bankRememberDetails(bankSubmissionDetails(await bankLastSubmission(job, setId, missing[m].type, missing[m].id)), detailsById);
+        }
     }
     function bankMergeRecords(previous, incoming) {
         var merged = new Map();
@@ -4733,33 +4809,18 @@ return module.exports; } catch (unavailable) { return null; } })();
             if (BANK_FORMAT_TYPES.indexOf(type) >= 0) count += types[type].total;
         });
         if (count < 1 || count > 2000) throw bankFailure(count > 2000 ? 'too-large' : 'empty');
-        for (var i = 0; i < BANK_FORMAT_TYPES.length; i++) {
-            var type = BANK_FORMAT_TYPES[i];
-            if (!types[type] || !types[type].total) continue;
-            bankStatus('正在读取' + type + '…');
+        var present = bankPresentTypes(types);
+        for (var i = 0; i < present.length; i++) {
+            var type = present[i];
+            bankStatus('正在读取' + bankTypeLabel(type) + '…');
             var data = await bankGET(job, '/api/problem-sets/' + setId + '/exam-problems?problem_type=' + encodeURIComponent(type));
             questions = questions.concat(bankCollection(data, type, types[type].total, seen, setId));
         }
         bankStatus('正在读取判题结果…');
         var statuses = bankStatusMap(await bankGET(job, '/api/exams/' + identity.examId + '/problem-sets/' + setId + '/problem-status'), seen);
         var detailsById = new Map();
-        for (var t = 0; t < BANK_FORMAT_TYPES.length; t++) {
-            var currentType = BANK_FORMAT_TYPES[t];
-            var pending = questions.filter(function (question) { return question.type === currentType && bankNeedsAnswer(question, statuses.get(question.id)) && !detailsById.has(question.id); });
-            if (!pending.length) continue;
-            bankStatus('正在读取' + currentType + '的已确认作答…');
-            var first = await bankLastSubmission(job, setId, currentType, pending[0].id);
-            bankSubmissionDetails(first).forEach(function (detail) {
-                if (detail && typeof detail.problemSetProblemId === 'string') detailsById.set(detail.problemSetProblemId, detail);
-            });
-            for (var p = 0; p < pending.length; p++) {
-                if (detailsById.has(pending[p].id)) continue;
-                var one = await bankLastSubmission(job, setId, currentType, pending[p].id);
-                bankSubmissionDetails(one).forEach(function (detail) {
-                    if (detail && typeof detail.problemSetProblemId === 'string') detailsById.set(detail.problemSetProblemId, detail);
-                });
-            }
-        }
+        var needed = questions.filter(function (question) { return bankNeedsAnswer(question, statuses.get(question.id)); });
+        if (needed.length) await bankCollectSubmissionDetails(job, setId, identity.examId, needed, detailsById);
         var records = questions.map(function (question) {
             var recovered = bankCorrectAnswer(question, statuses.get(question.id), detailsById.get(question.id));
             var record = bankPublicQuestion(question);
@@ -4849,7 +4910,7 @@ return module.exports; } catch (unavailable) { return null; } })();
         if (location.origin !== 'https://pintia.cn' || !setId) { bankStatus('请先进入一个题集'); toast('请先进入一个题集'); return; }
         questionBankBeta.running = true;
         questionBankBeta.generation++;
-        var job = { generation: questionBankBeta.generation, controller: new AbortController(), nextStart: 0, setId: setId };
+        var job = { generation: questionBankBeta.generation, controller: new AbortController(), nextStart: 0, setId: setId, gap: 120 };
         questionBankBeta.controller = job.controller;
         var scanButton = document.getElementById('pta-bank-scan'), answerButton = document.getElementById('pta-bank-answers'), stopButton = document.getElementById('pta-bank-stop');
         if (scanButton) scanButton.disabled = true;

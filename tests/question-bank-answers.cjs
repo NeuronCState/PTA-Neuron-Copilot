@@ -112,9 +112,10 @@ function setRoutes(setId, examId, problems, statuses, submissions) {
         ['/api/problem-sets/' + setId + '/exam-problems?problem_type=MULTIPLE_CHOICE']: {
             problemSetProblems: problems.choice
         },
-        ['/api/exams/' + examId + '/problem-sets/' + setId + '/problem-status']: { problemStatus: statuses }
+        ['/api/exams/' + examId + '/problem-sets/' + setId + '/problem-status']: { problemStatus: statuses.concat([{ id: '9999', problemSubmissionStatus: 'PROBLEM_ACCEPTED' }]) },
+        ['/api/exams/' + examId + '/problem-sets/' + setId + '/submissions?limit=200']: submissions.list
     };
-    Object.keys(submissions).forEach(key => { routes[key] = submissions[key]; });
+    Object.keys(submissions.details || {}).forEach(key => { routes[key] = submissions.details[key]; });
     return routes;
 }
 
@@ -141,16 +142,25 @@ function setRoutes(setId, examId, problems, statuses, submissions) {
         { id: '1002', problemSubmissionStatus: 'PROBLEM_ACCEPTED' },
         { id: '1003', problemSubmissionStatus: 'PROBLEM_WRONG_ANSWER' }
     ], {
-        '/api/problem-sets/11/last-submissions?problemType=TRUE_OR_FALSE&problemSetProblemId=1001': {
-            submission: { status: 'WRONG_ANSWER', submissionDetails: [{ problemSetProblemId: '1001', trueOrFalseSubmissionDetail: { answer: 'FALSE' } }] }
+        list: {
+            hasBefore: false,
+            submissions: [
+                { id: '501', problemType: 'TRUE_OR_FALSE', problemSetProblemId: '1001' },
+                { id: '502', problemType: 'MULTIPLE_CHOICE', problemSetProblemId: '1002' }
+            ]
         },
-        '/api/problem-sets/11/last-submissions?problemType=MULTIPLE_CHOICE&problemSetProblemId=1002': {
-            submission: {
-                status: 'ACCEPTED',
-                submissionDetails: [
-                    { problemSetProblemId: '1002', multipleChoiceSubmissionDetail: { answer: 1 } },
-                    { problemSetProblemId: '1003', multipleChoiceSubmissionDetail: { answer: 0 } }
-                ]
+        details: {
+            '/api/exams/901/submissions/501': {
+                submission: { status: 'WRONG_ANSWER', submissionDetails: [{ problemSetProblemId: '1001', trueOrFalseSubmissionDetail: { answer: 'FALSE' } }] }
+            },
+            '/api/exams/901/submissions/502': {
+                submission: {
+                    status: 'ACCEPTED',
+                    submissionDetails: [
+                        { problemSetProblemId: '1002', multipleChoiceSubmissionDetail: { answer: 1 } },
+                        { problemSetProblemId: '1003', multipleChoiceSubmissionDetail: { answer: 0 } }
+                    ]
+                }
             }
         }
     }), '/problem-sets/11/exam/problems/type/1');
@@ -158,8 +168,9 @@ function setRoutes(setId, examId, problems, statuses, submissions) {
     assert.equal(first.downloads.length, 1, first.status.textContent);
     assert.match(first.downloads[0].name, /^PNC-答案库-\d{8}-\d{4}\.json$/);
     assert.equal(first.requests.some(path => path.includes('standard-answers')), false);
-    assert.equal(first.requests.filter(path => path.includes('last-submissions') && path.includes('MULTIPLE_CHOICE')).length, 1);
-    assert.equal(first.requests.some(path => path.includes('problemSetProblemId=1003')), false);
+    assert.equal(first.requests.filter(path => path.includes('/submissions')).length, 3);
+    assert.equal(first.requests.some(path => path.includes('last-submissions')), false);
+    assert.equal(first.requests.some(path => path.includes('MULTIPLE_CHOICE_MORE_THAN_ONE_ANSWER')), false);
     const exported = JSON.parse(await first.blob().text());
     const byStem = Object.fromEntries(exported.questions.map(row => [row.stem, row]));
     assert.deepEqual(byStem['地球是圆的。'].answer, ['T']);
@@ -179,11 +190,20 @@ function setRoutes(setId, examId, problems, statuses, submissions) {
         { id: '2002', problemSubmissionStatus: 'PROBLEM_WRONG_ANSWER' },
         { id: '2003', problemSubmissionStatus: 'PROBLEM_ACCEPTED' }
     ], {
-        '/api/problem-sets/22/last-submissions?problemType=TRUE_OR_FALSE&problemSetProblemId=2001': {
-            submission: { submissionDetails: [{ problemSetProblemId: '2001', trueOrFalseSubmissionDetail: { answer: 'TRUE' } }] }
+        list: {
+            hasBefore: false,
+            submissions: [
+                { id: '601', problemType: 'TRUE_OR_FALSE', problemSetProblemId: '2001' },
+                { id: '602', problemType: 'MULTIPLE_CHOICE', problemSetProblemId: '2003' }
+            ]
         },
-        '/api/problem-sets/22/last-submissions?problemType=MULTIPLE_CHOICE&problemSetProblemId=2003': {
-            submission: { submissionDetails: [{ problemSetProblemId: '2003', multipleChoiceSubmissionDetail: { answer: 'B' } }] }
+        details: {
+            '/api/exams/902/submissions/601': {
+                submission: { submissionDetails: [{ problemSetProblemId: '2001', trueOrFalseSubmissionDetail: { answer: 'TRUE' } }] }
+            },
+            '/api/exams/902/submissions/602': {
+                submission: { submissionDetails: [{ problemSetProblemId: '2003', multipleChoiceSubmissionDetail: { answer: 'B' } }] }
+            }
         }
     }), '/problem-sets/22/exam');
     second.store.set('pnc-question-bank-answers-v1', first.store.get('pnc-question-bank-answers-v1'));
