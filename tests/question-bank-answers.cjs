@@ -11,7 +11,7 @@ const diagnostic = beta.slice(beta.indexOf('    var apiDiagnostics ='), beta.ind
 const diagnosticContext = { Set, WeakMap, URL };
 vm.createContext(diagnosticContext);
 vm.runInContext(diagnostic, diagnosticContext);
-assert.equal(diagnosticContext.apiDiagnosticTarget('/api/problem-sets/11/last-submissions?problemType=MULTIPLE_CHOICE&problemSetProblemId=1002', 'GET').structureOnly, true);
+assert.equal(diagnosticContext.apiDiagnosticTarget('/api/problem-sets/11/last-submissions?problemType=MULTIPLE_CHOICE&problemSetProblemId=1002', 'GET').structureOnly, undefined);
 assert.equal(diagnosticContext.apiDiagnosticTarget('/api/exams/901/submissions/502', 'GET').structureOnly, true);
 assert.equal(diagnosticContext.apiDiagnosticTarget('/api/exams/901/problem-sets/11/submissions?limit=200', 'GET').structureOnly, true);
 

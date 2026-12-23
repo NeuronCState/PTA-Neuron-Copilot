@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PTA-Neuron-Copilot
 // @namespace    https://pintia.cn/
-// @version      2.2.0-beta.12
-// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.12 按原文保留最近作答里的长题号。
+// @version      2.2.0-beta.13
+// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.13 并发读取最近作答，并把返回结构写入运行记录和接口诊断。
 // @author       NeuronCState
 // @match        https://pintia.cn/*
 // @homepageURL  https://neuroncstate.github.io/PTA-Neuron-Copilot/
@@ -4424,6 +4424,18 @@ return module.exports; } catch (unavailable) { return null; } })();
     function bankLogRequest(status, url) {
         log('题集请求 ' + status + ' ' + url.pathname + url.search, status >= 200 && status < 300 ? 'info' : 'warning');
     }
+    function bankRecordDiagnostic(url, status, data) {
+        if (typeof addApiDiagnostic !== 'function' || typeof apiDiagnosticTarget !== 'function' || typeof apiDiagnostics === 'undefined' || !apiDiagnostics.enabled) return;
+        var target = apiDiagnosticTarget(url.href, 'GET');
+        if (target) addApiDiagnostic(target, status, data, null, apiDiagnostics.generation);
+    }
+    function bankResponseKeys(value, depth) {
+        if (value === null || value === undefined) return String(value);
+        if (depth > 3) return typeof value;
+        if (Array.isArray(value)) return 'array(' + value.length + ')' + (value.length ? ':' + bankResponseKeys(value[0], depth + 1) : '');
+        if (typeof value !== 'object') return typeof value;
+        return '{' + Object.keys(value).slice(0, 16).map(function (key) { return key + ':' + bankResponseKeys(value[key], depth + 1); }).join(',') + '}';
+    }
     function bankStatus(text) { var el = document.getElementById('pta-bank-status'); if (el) el.textContent = text; }
     function currentBankSetId() {
         var match = String(location.pathname || '').match(/^\/problem-sets\/(\d{1,25})(?:\/|$)/);
@@ -4466,7 +4478,10 @@ return module.exports; } catch (unavailable) { return null; } })();
         bankAlive(job);
         var url = new URL(path, 'https://pintia.cn');
         if (location.origin !== 'https://pintia.cn' || !bankAllowedPath(url)) throw bankFailure('invalid-route');
-        while (Date.now() < job.nextStart) { await bankWait(job, job.nextStart - Date.now()); bankAlive(job); }
+        var limit = job.concurrency || 1;
+        job.inflight = job.inflight || 0;
+        while (job.inflight >= limit || Date.now() < job.nextStart) { await bankWait(job, Math.max(20, job.nextStart - Date.now())); bankAlive(job); }
+        job.inflight++;
         job.nextStart = Date.now() + (job.gap || 350);
         var controller = new AbortController(), reader = null;
         var abort = function () { controller.abort(); if (reader) reader.cancel().catch(function () {}); };
@@ -4493,11 +4508,13 @@ return module.exports; } catch (unavailable) { return null; } })();
             var data;
             try { data = JSON.parse(bankQuoteLargeIds(new TextDecoder().decode(bytes))); } catch (_) { throw bankFailure('invalid-json'); }
             if (!data || typeof data !== 'object' || Array.isArray(data)) throw bankFailure('invalid-data');
+            bankRecordDiagnostic(url, 200, data);
             return data;
         } catch (error) {
             if (error.bankCode) throw error;
             throw bankFailure(job.controller.signal.aborted ? 'cancelled' : controller.signal.aborted ? 'timeout' : 'network');
         } finally {
+            job.inflight = Math.max(0, (job.inflight || 1) - 1);
             clearTimeout(timer);
             job.controller.signal.removeEventListener('abort', abort);
             if (reader) reader.cancel().catch(function () {});
@@ -4772,15 +4789,26 @@ return module.exports; } catch (unavailable) { return null; } })();
         }
     }
     async function bankCollectSubmissionDetails(job, setId, examId, needed, detailsById) {
-        var missing = bankUncovered(needed, detailsById);
-        for (var m = 0; m < missing.length; m++) {
-            if (detailsById.has(missing[m].id)) continue;
-            bankStatus('正在读取' + bankTypeLabel(missing[m].type) + '作答 ' + (m + 1) + '/' + missing.length + '…');
-            try { bankRememberDetails(bankSubmissionDetails(await bankLastSubmission(job, setId, missing[m].type, missing[m].id)), detailsById); }
-            catch (error) {
-                if (error.bankCode === 'cancelled' || error.bankCode === 'login' || error.bankCode === 'rate-limit') throw error;
+        var queue = needed.slice(), index = 0, done = 0;
+        async function worker() {
+            while (index < queue.length) {
+                var item = queue[index++];
+                if (detailsById.has(item.id)) continue;
+                bankStatus('正在读取作答 ' + done + '/' + queue.length + '…');
+                try {
+                    var payload = await bankLastSubmission(job, setId, item.type, item.id);
+                    var details = bankSubmissionDetails(payload);
+                    if (!details.length && !job.sampleResponse) job.sampleResponse = bankResponseKeys(payload, 0);
+                    bankRememberDetails(details, detailsById);
+                } catch (error) {
+                    if (error.bankCode === 'cancelled' || error.bankCode === 'login' || error.bankCode === 'rate-limit') throw error;
+                }
+                done++;
             }
         }
+        var workers = [];
+        for (var w = 0; w < (job.concurrency || 1); w++) workers.push(worker());
+        await Promise.all(workers);
     }
     function bankMergeRecords(previous, incoming) {
         var merged = new Map();
@@ -4852,7 +4880,7 @@ return module.exports; } catch (unavailable) { return null; } })();
             record.answerSource = recovered ? recovered.answerSource : 'unknown';
             return record;
         });
-        if (accepted && !records.some(function (record) { return record.answer; })) throw bankFailure('answers-missing');
+        if (accepted && !records.some(function (record) { return record.answer; })) throw bankFailure('answers-missing', '明细 ' + detailsById.size + '，返回结构 ' + (job.sampleResponse || '无'));
         var check = bankIdentity(await bankGET(job, '/api/problem-sets/' + setId + '/exams'), setId);
         if (check.owner !== identity.owner || check.examId !== identity.examId) throw bankFailure('account-changed');
         var merged = bankMergeRecords(await bankReadAnswerBank(identity.owner), records);
@@ -4935,7 +4963,7 @@ return module.exports; } catch (unavailable) { return null; } })();
         if (location.origin !== 'https://pintia.cn' || !setId) { bankStatus('请先进入一个题集'); toast('请先进入一个题集'); return; }
         questionBankBeta.running = true;
         questionBankBeta.generation++;
-        var job = { generation: questionBankBeta.generation, controller: new AbortController(), nextStart: 0, setId: setId, gap: 120 };
+        var job = { generation: questionBankBeta.generation, controller: new AbortController(), nextStart: 0, setId: setId, gap: 80, concurrency: 4, inflight: 0 };
         questionBankBeta.controller = job.controller;
         var scanButton = document.getElementById('pta-bank-scan'), answerButton = document.getElementById('pta-bank-answers'), stopButton = document.getElementById('pta-bank-stop');
         if (scanButton) scanButton.disabled = true;
@@ -5691,7 +5719,7 @@ return module.exports; } catch (unavailable) { return null; } })();
         var structureOnly=false;
         if(answerRead){
             known=true;
-            structureOnly=true;
+            structureOnly=!/\/last-submissions$/.test(path);
         }else if(!known){
             // Discovery is limited to fixed problem-related path words. No arbitrary
             // URL segments, account/auth endpoints, headers or response bodies.
