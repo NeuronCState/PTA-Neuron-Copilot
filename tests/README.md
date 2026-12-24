@@ -60,6 +60,14 @@ Run `node tests/universal-protocol.cjs`, `node tests/universal-chain.cjs`, `node
 
 输入框配对（beta.3）：`node tests/helper-pairing.cjs` 覆盖菜单可信入口模型、取消/无效输入、公钥校验、GM 持久化、撤销与替换竞态。仅模拟，不代表管理器实机验证。
 
+## PNC 2.2.0-beta.18 program-fill statement blanks
+
+Run `node tests/program-fill-plain-blanks.cjs`. This check builds a small program-fill page with one code-editor blank and one statement question whose two blanks sit in a table. It confirms the beta groups both questions, while the official 2.2.0 script still looks only for code-editor blanks. It also checks that a two-line fill answer is kept as two blanks, including sequences that contain spaces, and that unchecking skip-answered includes blanks that already have text. This is a DOM grouping check, not a live PTA answer run.
+
+## PNC 2.2.0-beta.15 current problem set download, answer bank, and catalogue cache
+
+Run `node tests/question-bank-download.cjs`, `node tests/question-bank-answers.cjs`, `node tests/class-home-spa-cache.cjs`, and `node --check 'PNC-2.2.0-beta.1.user.js'`. These checks cover beta metadata, official 2.2.0 files remaining unchanged, the download button staying disabled outside a problem set, simple JSON fields, image URL rewriting, absence of catalogue-wide or standard-answer requests, download staying free of submission reads, ended-set answer collection from one last-submission read per objective type plus per-problem reads for programming and code completion, valid-submission fallback when a type read is empty, skipping problem types whose count is 0, true/false inversion, wrong choice answers staying unknown, and merging the same stem across problem sets. They also cover catalogue reuse when the same class-home view only changes query, hash, or in-set question URL, and syncing only the problem set currently open on an exam page. They are mocked same-origin API tests, not an authenticated PTA download or live catalogue session.
+
 ## PNC 2.1.0 / Helper 1.0.0
 
 Current install artifacts are `PNC.user.js` and `PNC Helper.user.js`. Run `notification-release.cjs` for formal metadata and embedded-module consistency. `notification-targets.cjs` covers one-item notifications, canonical PTA destinations, multiple rounds, tags and deduplication in both Helper modes. `universal-transport.cjs` covers the signed window/DOM compatibility paths. These remain simulated API checks; actual OS notification click, manager upgrades and sleep/restart behavior require device acceptance. Historical fixture tests may skip when their private inputs are unavailable; report those separately from passes.
