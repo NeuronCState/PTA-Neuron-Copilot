@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { parseHTML } = require('linkedom');
 
 const beta = fs.readFileSync('PNC-2.2.0-beta.1.user.js', 'utf8');
-assert.match(beta, /^\/\/ @version\s+2\.2\.0-beta\.16$/m);
+assert.match(beta, /^\/\/ @version\s+2\.2\.0-beta\.17$/m);
 const official = fs.readFileSync('PNC.user.js', 'utf8');
 assert.match(official, /queryAll\('\.cm-widgetBuffer \+ span input'\)/);
 assert.doesNotMatch(official, /sequence traces/);
@@ -45,5 +45,15 @@ assert.equal(groups[1].editor, null);
 assert.equal(groups[1].inputs[0].getAttribute('data-e2e'), 'blankProblemAnswerInput0');
 assert.equal(groups[1].inputs[1].getAttribute('data-e2e'), 'blankProblemAnswerInput1');
 assert.equal(document.querySelectorAll('.cm-widgetBuffer + span input').length, 1);
+
+const answerStart = beta.indexOf('    function parseAnswer(');
+const answerEnd = beta.indexOf('    function writeChoice(');
+assert.ok(answerStart >= 0 && answerEnd > answerStart, 'fill answer helpers missing');
+const answerContext = {};
+vm.createContext(answerContext);
+vm.runInContext(beta.slice(answerStart, answerEnd) + '\nthis.fillAnswerParts = fillAnswerParts; this.normalizeAnswer = normalizeAnswer;', answerContext);
+assert.equal(JSON.stringify(answerContext.fillAnswerParts('3 5 1 6 2 4 8 7 9\n1 3 2 5 4 6 7 8 9', 2)), JSON.stringify(['3 5 1 6 2 4 8 7 9', '1 3 2 5 4 6 7 8 9']));
+assert.equal(JSON.stringify(answerContext.fillAnswerParts('3 5 1 6 2 4 8 7 9 | 1 3 2 5 4 6 7 8 9', 2)), JSON.stringify(['3 5 1 6 2 4 8 7 9', '1 3 2 5 4 6 7 8 9']));
+assert.equal(answerContext.normalizeAnswer('3 5 1 6 2 4 8 7 9\n1 3 2 5 4 6 7 8 9'), '1 3 2 5 4 6 7 8 9');
 
 console.log('PASS program-fill grouping keeps code blanks and statement blanks');

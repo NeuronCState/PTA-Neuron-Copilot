@@ -60,9 +60,9 @@ Run `node tests/universal-protocol.cjs`, `node tests/universal-chain.cjs`, `node
 
 输入框配对（beta.3）：`node tests/helper-pairing.cjs` 覆盖菜单可信入口模型、取消/无效输入、公钥校验、GM 持久化、撤销与替换竞态。仅模拟，不代表管理器实机验证。
 
-## PNC 2.2.0-beta.16 program-fill statement blanks
+## PNC 2.2.0-beta.17 program-fill statement blanks
 
-Run `node tests/program-fill-plain-blanks.cjs`. This check builds a small program-fill page with one code-editor blank and one statement question whose two blanks sit in a table. It confirms the beta groups both questions, while the official 2.2.0 script still looks only for code-editor blanks. This is a DOM grouping check, not a live PTA answer run.
+Run `node tests/program-fill-plain-blanks.cjs`. This check builds a small program-fill page with one code-editor blank and one statement question whose two blanks sit in a table. It confirms the beta groups both questions, while the official 2.2.0 script still looks only for code-editor blanks. It also checks that a two-line fill answer is kept as two blanks, including sequences that contain spaces. This is a DOM grouping check, not a live PTA answer run.
 
 ## PNC 2.2.0-beta.15 current problem set download, answer bank, and catalogue cache
 

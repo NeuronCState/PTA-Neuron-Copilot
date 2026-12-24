@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PTA-Neuron-Copilot
 // @namespace    https://pintia.cn/
-// @version      2.2.0-beta.16
-// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.16 识别程序填空页里不在代码框中的填空。
+// @version      2.2.0-beta.17
+// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.17 按空接收多行填空答案。
 // @author       NeuronCState
 // @match        https://pintia.cn/*
 // @homepageURL  https://neuroncstate.github.io/PTA-Neuron-Copilot/
@@ -672,6 +672,18 @@ return module.exports;})();
         if (fenced) answer = fenced[1].trim();
         if (!preserveMultiline) answer = parseAnswer(answer);
         return answer.replace(/^```[a-z]*\s*/i, '').replace(/\s*```$/, '').trim();
+    }
+    function fillAnswerParts(answer, blankCount) {
+        var raw = String(answer || '').trim();
+        var fenced = raw.match(/^```[^\n]*\n?([\s\S]*?)\n?```$/);
+        if (fenced) raw = fenced[1].trim();
+        var lines = raw.split(/\r?\n/).map(function (line) { return line.trim(); }).filter(Boolean);
+        if (blankCount > 1 && lines.length === blankCount) return lines;
+        var parts = normalizeAnswer(raw).split('|').map(function (value) { return value.trim(); });
+        if (parts.length === blankCount) return parts;
+        var rawParts = raw.split('|').map(function (value) { return value.trim(); }).filter(Boolean);
+        if (blankCount > 1 && rawParts.length === blankCount) return rawParts;
+        return parts;
     }
 
     function writeChoice(problem, rawAnswer, multiple) {
@@ -2160,7 +2172,7 @@ return module.exports; } catch (unavailable) { return null; } })();
             cacheAccepted: function (answer) { aiCacheWrite(cacheKey, answer, cacheGeneration); },
             apply: function (answer) {
                 if (choice) return writeChoice(group.problem, answer, type === 'multi_choice') ? 1 : 0;
-                var values = normalizeAnswer(answer).split('|').map(function (value) { return value.trim(); });
+                var values = fillAnswerParts(answer, inputs.length);
                 // Refuse incomplete multi-blank answers instead of copying one answer to every blank.
                 if (values.length !== inputs.length || values.some(function (value) { return !value; })) return 0;
                 var count = 0;
