@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PTA-Neuron-Copilot
 // @namespace    https://pintia.cn/
-// @version      2.2.0-beta.15
-// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.15 按题型读取判断、选择和填空的整批作答。
+// @version      2.2.0-beta.16
+// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.16 识别程序填空页里不在代码框中的填空。
 // @author       NeuronCState
 // @match        https://pintia.cn/*
 // @homepageURL  https://neuroncstate.github.io/PTA-Neuron-Copilot/
@@ -732,13 +732,20 @@ return module.exports;})();
     }
 
     function groupProgramFills() {
-        var inputs = queryAll('.cm-widgetBuffer + span input');
+        var inputs = queryAll('input, textarea').filter(function (input) {
+            if (!isFillControl(input)) return false;
+            if (editorForInput(input)) return true;
+            // Some program-fill questions, such as sequence traces, put blanks
+            // in the statement instead of inside the code editor.
+            return !!(input.closest && input.closest('[id^="blank"], [data-blank-index]'));
+        });
         var groups = [];
         inputs.forEach(function (input) {
             var editor = editorForInput(input);
-            var existing = groups.find(function (group) { return group.editor === editor; });
+            var problem = nearestProblem(input);
+            var existing = groups.find(function (group) { return editor ? group.editor === editor : group.problem === problem && !group.editor; });
             if (existing) existing.inputs.push(input);
-            else groups.push({ editor: editor, inputs: [input], problem: nearestProblem(input) });
+            else groups.push({ editor: editor, inputs: [input], problem: problem });
         });
         return groups;
     }
