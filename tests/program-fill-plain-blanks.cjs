@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { parseHTML } = require('linkedom');
 
 const beta = fs.readFileSync('PNC-2.2.0-beta.1.user.js', 'utf8');
-assert.match(beta, /^\/\/ @version\s+2\.2\.0-beta\.17$/m);
+assert.match(beta, /^\/\/ @version\s+2\.2\.0-beta\.18$/m);
 const official = fs.readFileSync('PNC.user.js', 'utf8');
 assert.match(official, /queryAll\('\.cm-widgetBuffer \+ span input'\)/);
 assert.doesNotMatch(official, /sequence traces/);
@@ -55,5 +55,30 @@ vm.runInContext(beta.slice(answerStart, answerEnd) + '\nthis.fillAnswerParts = f
 assert.equal(JSON.stringify(answerContext.fillAnswerParts('3 5 1 6 2 4 8 7 9\n1 3 2 5 4 6 7 8 9', 2)), JSON.stringify(['3 5 1 6 2 4 8 7 9', '1 3 2 5 4 6 7 8 9']));
 assert.equal(JSON.stringify(answerContext.fillAnswerParts('3 5 1 6 2 4 8 7 9 | 1 3 2 5 4 6 7 8 9', 2)), JSON.stringify(['3 5 1 6 2 4 8 7 9', '1 3 2 5 4 6 7 8 9']));
 assert.equal(answerContext.normalizeAnswer('3 5 1 6 2 4 8 7 9\n1 3 2 5 4 6 7 8 9'), '1 3 2 5 4 6 7 8 9');
+
+const jobStart = beta.indexOf('    function concurrentJob(');
+const jobEnd = beta.indexOf('    var pendingPageWrites');
+assert.ok(jobStart >= 0 && jobEnd > jobStart, 'concurrent job helper missing');
+function filledJob(skip) {
+    const input = { value: 'j=i-1', disabled: false, readOnly: false };
+    const problem = { contains: () => true };
+    const context = {
+        isSkipAnswered: () => skip,
+        selected: () => false,
+        questionText: () => '直接插入排序。',
+        extractOptions: () => null,
+        problemImages: () => [],
+        resolveLanguage: () => 'c',
+        getEditorDoc: () => 'for(______)',
+        state: { language: 'c' },
+        document: { documentElement: { contains: () => true } }
+    };
+    vm.createContext(context);
+    vm.runInContext(beta.slice(jobStart, jobEnd) + '\nthis.concurrentJob = concurrentJob;', context);
+    return context.concurrentJob({ problem, inputs: [input], editor: {} }, 'program_fill', 0, null);
+}
+assert.equal(filledJob(true), null);
+assert.equal(filledJob(false).inputs.length, 1);
+assert.match(beta, /aiCacheBypassRun = true;/);
 
 console.log('PASS program-fill grouping keeps code blanks and statement blanks');

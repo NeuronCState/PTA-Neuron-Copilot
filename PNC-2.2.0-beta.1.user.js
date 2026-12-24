@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PTA-Neuron-Copilot
 // @namespace    https://pintia.cn/
-// @version      2.2.0-beta.17
-// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.17 按空接收多行填空答案。
+// @version      2.2.0-beta.18
+// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.18 在取消跳过已作答后重新填写已有答案。
 // @author       NeuronCState
 // @match        https://pintia.cn/*
 // @homepageURL  https://neuroncstate.github.io/PTA-Neuron-Copilot/
@@ -2129,7 +2129,8 @@ return module.exports; } catch (unavailable) { return null; } })();
     function concurrentJob(group, type, index, progressToken) {
         var choice = /^(choice|multi_choice|judge)$/.test(type);
         if (choice && isSkipAnswered() && selected(group)) return null;
-        var inputs = group.inputs.filter(function (input) { return !input.disabled && !input.readOnly && (choice || !input.value.trim()); });
+        var redoFilled = !choice && !isSkipAnswered();
+        var inputs = group.inputs.filter(function (input) { return !input.disabled && !input.readOnly && (choice || redoFilled || !input.value.trim()); });
         if (!inputs.length || choice && inputs.length !== group.inputs.length) return null;
         var description = questionText(group.problem);
         var options = choice ? extractOptions(group.problem) : null;
@@ -5786,7 +5787,8 @@ return module.exports; } catch (unavailable) { return null; } })();
         saveSettings();
         if (!providerReady(state.provider)) { toast(PROVIDERS[state.provider].optionalKey ? '请先启动本地 OpenCode Free 代理' : '请先在设置中配置 API Key'); document.getElementById('pta-drawer').classList.add('open'); return; }
         if (!state.configs[state.provider].model || !state.configs[state.provider].models.length) { toast('请先获取并选择模型'); document.getElementById('pta-drawer').classList.add('open'); loadModels(state.provider, false); return; }
-        aiCacheBypassRun = isSkipAnswered();
+        // Unchecking skip means redo, so do not reuse the previous cached answer.
+        aiCacheBypassRun = true;
         state.runId = (state.runId || 0) + 1;
         var runId = state.runId;
         activeSolveController = new AbortController();
