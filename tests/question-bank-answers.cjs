@@ -11,7 +11,9 @@ const diagnostic = beta.slice(beta.indexOf('    var apiDiagnostics ='), beta.ind
 const diagnosticContext = { Set, WeakMap, URL };
 vm.createContext(diagnosticContext);
 vm.runInContext(diagnostic, diagnosticContext);
-assert.equal(diagnosticContext.apiDiagnosticTarget('/api/problem-sets/11/last-submissions?problemType=MULTIPLE_CHOICE&problemSetProblemId=1002', 'GET').structureOnly, undefined);
+assert.equal(diagnosticContext.apiDiagnosticTarget('/api/problem-sets/11/last-submissions?problemType=MULTIPLE_CHOICE', 'GET').structureOnly, undefined);
+assert.equal(diagnosticContext.apiDiagnosticTarget('/api/problem-sets/11/last-submissions?problemType=MULTIPLE_CHOICE', 'GET').problemType, 'MULTIPLE_CHOICE');
+assert.equal(diagnosticContext.apiDiagnosticTarget('/api/exams/901/valid-submissions?problemSetId=11', 'GET').structureOnly, undefined);
 assert.equal(diagnosticContext.apiDiagnosticTarget('/api/exams/901/submissions/502', 'GET').structureOnly, true);
 assert.equal(diagnosticContext.apiDiagnosticTarget('/api/exams/901/problem-sets/11/submissions?limit=200', 'GET').structureOnly, true);
 
@@ -152,10 +154,10 @@ function setRoutes(setId, examId, problems, statuses, submissions) {
     ], {
         list: { hasBefore: false, submissions: [] },
         details: {
-            '/api/problem-sets/11/last-submissions?problem_set_problem_id=1001': {
+            '/api/problem-sets/11/last-submissions?problemType=TRUE_OR_FALSE': {
                 submission: { status: 'WRONG_ANSWER', submissionDetails: [{ problemSetProblemId: '1001', trueOrFalseSubmissionDetail: { answer: 'FALSE' } }] }
             },
-            '/api/problem-sets/11/last-submissions?problem_set_problem_id=1002': {
+            '/api/problem-sets/11/last-submissions?problemType=MULTIPLE_CHOICE': {
                 submissionDetails: [
                     { problemSetProblemId: 1002, multipleChoiceSubmissionDetail: { answer: 1 } },
                     { problemSetProblemId: 1003, multipleChoiceSubmissionDetail: { answer: 0 } }
@@ -170,8 +172,10 @@ function setRoutes(setId, examId, problems, statuses, submissions) {
     assert.equal(first.requests.some(path => path.includes('/api/exams/901/submissions/')), false);
     assert.equal(first.requests.some(path => path.includes('/api/submissions/')), false);
     assert.equal(first.requests.filter(path => path.includes('last-submissions')).length, 2);
-    assert.equal(first.requests.some(path => path.includes('problem_set_problem_id=')), true);
-    assert.equal(first.requests.some(path => path.includes('problemSetProblemId=') || path.includes('problemType=')), false);
+    assert.equal(first.requests.some(path => path.includes('problemType=TRUE_OR_FALSE')), true);
+    assert.equal(first.requests.some(path => path.includes('problemType=MULTIPLE_CHOICE')), true);
+    assert.equal(first.requests.some(path => path.includes('problem_set_problem_id=') || path.includes('problemSetProblemId=')), false);
+    assert.equal(first.requests.some(path => path.includes('valid-submissions')), false);
     assert.equal(first.requests.some(path => path.includes('MULTIPLE_CHOICE_MORE_THAN_ONE_ANSWER')), false);
     const exported = JSON.parse(await first.blob().text());
     const byStem = Object.fromEntries(exported.questions.map(row => [row.stem, row]));
@@ -194,10 +198,10 @@ function setRoutes(setId, examId, problems, statuses, submissions) {
     ], {
         list: { hasBefore: false, submissions: [] },
         details: {
-            '/api/problem-sets/22/last-submissions?problem_set_problem_id=2001': {
+            '/api/problem-sets/22/last-submissions?problemType=TRUE_OR_FALSE': {
                 submission: { submissionDetails: [{ problemSetProblemId: '2001', trueOrFalseSubmissionDetail: { answer: 'TRUE' } }] }
             },
-            '/api/problem-sets/22/last-submissions?problem_set_problem_id=2003': {
+            '/api/problem-sets/22/last-submissions?problemType=MULTIPLE_CHOICE': {
                 submission: { submissionDetails: [{ problemSetProblemId: '2003', multipleChoiceSubmissionDetail: { answer: 'B' } }] }
             }
         }
@@ -236,11 +240,15 @@ function setRoutes(setId, examId, problems, statuses, submissions) {
             '/api/submissions/701': jsonResponse({ error: 'denied' }, 403),
             '/api/exams/903/submissions/702': jsonResponse({ error: 'denied' }, 403),
             '/api/submissions/702': jsonResponse({ error: 'denied' }, 403),
-            '/api/problem-sets/33/last-submissions?problem_set_problem_id=3001': {
-                submission: { submissionDetails: [{ problemSetProblemId: '3001', trueOrFalseSubmissionDetail: { answer: 'TRUE' } }] }
-            },
-            '/api/problem-sets/33/last-submissions?problem_set_problem_id=3002': {
-                submission: { submissionDetails: [{ problemSetProblemId: '3002', multipleChoiceSubmissionDetail: { answer: 1 } }] }
+            '/api/problem-sets/33/last-submissions?problemType=TRUE_OR_FALSE': {},
+            '/api/exams/903/problem-sets/33/last-submissions?problemType=TRUE_OR_FALSE': {},
+            '/api/problem-sets/33/last-submissions?problemType=MULTIPLE_CHOICE': {},
+            '/api/exams/903/problem-sets/33/last-submissions?problemType=MULTIPLE_CHOICE': {},
+            '/api/exams/903/valid-submissions?problemSetId=33': {
+                submissions: [
+                    { problemType: 'TRUE_OR_FALSE', submissionDetails: [{ problemSetProblemId: '3001', trueOrFalseSubmissionDetail: { answer: 'TRUE' } }] },
+                    { problemType: 'MULTIPLE_CHOICE', submissionDetails: [{ problemSetProblemId: '3002', multipleChoiceSubmissionDetail: { answer: 1 } }] }
+                ]
             }
         }
     }), '/problem-sets/33/exam');
@@ -248,6 +256,7 @@ function setRoutes(setId, examId, problems, statuses, submissions) {
     assert.equal(denied.downloads.length, 1, denied.status.textContent);
     assert.doesNotMatch(denied.status.textContent, /无法访问/);
     assert.equal(denied.requests.some(path => path.includes('/api/exams/903/submissions/') || path.includes('/api/submissions/')), false);
+    assert.equal(denied.requests.some(path => path.includes('/api/exams/903/valid-submissions?problemSetId=33')), true);
     const recovered = JSON.parse(await denied.blob().text());
     const recoveredByStem = Object.fromEntries(recovered.questions.map(row => [row.stem, row]));
     assert.deepEqual(recoveredByStem['地球是圆的。'].answer, ['T']);

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         PTA-Neuron-Copilot
 // @namespace    https://pintia.cn/
-// @version      2.2.0-beta.14
-// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.14 撤回最近作答并发，并按题目编号读取最近作答。
+// @version      2.2.0-beta.15
+// @description  面向拼题 A 的 AI 辅助答题脚本。2.2.0-beta.15 按题型读取判断、选择和填空的整批作答。
 // @author       NeuronCState
 // @match        https://pintia.cn/*
 // @homepageURL  https://neuroncstate.github.io/PTA-Neuron-Copilot/
@@ -4460,10 +4460,19 @@ return module.exports; } catch (unavailable) { return null; } })();
             return Array.from(url.searchParams.keys()).length === 1 && BANK_FORMAT_TYPES.indexOf(type) >= 0;
         }
         if (/^\/api\/exams\/\d{1,25}\/problem-sets\/\d{1,25}\/problem-status$/.test(url.pathname)) return url.search === '';
-        if (/^\/api\/problem-sets\/\d{1,25}\/last-submissions$/.test(url.pathname)) {
+        if (/^\/api\/problem-sets\/\d{1,25}\/last-submissions$/.test(url.pathname) || /^\/api\/exams\/\d{1,25}\/problem-sets\/\d{1,25}\/last-submissions$/.test(url.pathname)) {
             var keys = Array.from(url.searchParams.keys()).sort().join(',');
             var problemId = url.searchParams.get('problem_set_problem_id');
-            return keys === 'problem_set_problem_id' && /^\d{1,25}$/.test(problemId || '');
+            var problemType = url.searchParams.get('problemType');
+            if (keys === 'problem_set_problem_id') return /^\d{1,25}$/.test(problemId || '');
+            return keys === 'problemType' && BANK_FORMAT_TYPES.indexOf(problemType) >= 0;
+        }
+        if (url.pathname === '/api/valid-submissions') {
+            var validKeys = Array.from(url.searchParams.keys()).sort().join(',');
+            return validKeys === 'examId,problemSetId' && /^\d{1,25}$/.test(url.searchParams.get('examId') || '') && /^\d{1,25}$/.test(url.searchParams.get('problemSetId') || '');
+        }
+        if (/^\/api\/exams\/\d{1,25}\/valid-submissions$/.test(url.pathname)) {
+            return Array.from(url.searchParams.keys()).join(',') === 'problemSetId' && /^\d{1,25}$/.test(url.searchParams.get('problemSetId') || '');
         }
         if (/^\/api\/(?:exams\/\d{1,25}\/problem-sets\/\d{1,25}|problem-sets\/\d{1,25})\/submissions$/.test(url.pathname)) {
             var listKeys = Array.from(url.searchParams.keys()).sort().join(',');
@@ -4767,8 +4776,44 @@ return module.exports; } catch (unavailable) { return null; } })();
         if (status === 'PROBLEM_ACCEPTED') return true;
         return status === 'PROBLEM_WRONG_ANSWER' && question.type === 'TRUE_OR_FALSE';
     }
+    function bankClusteredType(type) {
+        return type === 'TRUE_OR_FALSE' || type === 'MULTIPLE_CHOICE' || type === 'MULTIPLE_CHOICE_MORE_THAN_ONE_ANSWER' || type === 'FILL_IN_THE_BLANK' || type === 'FILL_IN_THE_BLANK_FOR_PROGRAMMING';
+    }
     async function bankLastSubmission(job, setId, problemId) {
         return bankGET(job, '/api/problem-sets/' + setId + '/last-submissions?problem_set_problem_id=' + encodeURIComponent(problemId));
+    }
+    async function bankLastSubmissionByType(job, setId, examId, type) {
+        var payload = null;
+        try {
+            payload = await bankGET(job, '/api/problem-sets/' + setId + '/last-submissions?problemType=' + encodeURIComponent(type));
+            if (bankSubmissionDetails(payload).length) return payload;
+        } catch (error) {
+            if (error.bankCode !== 'http' && error.bankCode !== 'permission') throw error;
+        }
+        try {
+            var examPayload = await bankGET(job, '/api/exams/' + examId + '/problem-sets/' + setId + '/last-submissions?problemType=' + encodeURIComponent(type));
+            if (bankSubmissionDetails(examPayload).length || !payload) return examPayload;
+        } catch (error) {
+            if (error.bankCode === 'cancelled' || error.bankCode === 'login' || error.bankCode === 'rate-limit') throw error;
+            if (!payload) throw error;
+        }
+        return payload;
+    }
+    function bankSubmissionListDetails(data) {
+        var rows = data && Array.isArray(data.submissions) ? data.submissions : [];
+        var details = [];
+        rows.forEach(function (row) {
+            bankSubmissionDetails(row).forEach(function (detail) { details.push(detail); });
+        });
+        return details;
+    }
+    async function bankValidSubmissions(job, setId, examId) {
+        try {
+            return await bankGET(job, '/api/exams/' + examId + '/valid-submissions?problemSetId=' + encodeURIComponent(setId));
+        } catch (error) {
+            if (error.bankCode !== 'http' && error.bankCode !== 'permission') throw error;
+            return bankGET(job, '/api/valid-submissions?examId=' + encodeURIComponent(examId) + '&problemSetId=' + encodeURIComponent(setId));
+        }
     }
     function bankRememberDetails(details, detailsById) {
         (details || []).forEach(function (detail) {
@@ -4788,7 +4833,24 @@ return module.exports; } catch (unavailable) { return null; } })();
         }
     }
     async function bankCollectSubmissionDetails(job, setId, examId, needed, detailsById) {
-        var queue = needed.slice(), index = 0, done = 0;
+        var clusteredTypes = [];
+        needed.forEach(function (question) {
+            if (bankClusteredType(question.type) && clusteredTypes.indexOf(question.type) < 0) clusteredTypes.push(question.type);
+        });
+        for (var t = 0; t < clusteredTypes.length; t++) {
+            var type = clusteredTypes[t];
+            bankStatus('正在读取' + bankTypeLabel(type) + '作答…');
+            try {
+                var typed = await bankLastSubmissionByType(job, setId, examId, type);
+                var typedDetails = bankSubmissionDetails(typed);
+                if (!typedDetails.length && !job.sampleResponse) job.sampleResponse = bankResponseKeys(typed, 0);
+                bankRememberDetails(typedDetails, detailsById);
+            } catch (error) {
+                if (error.bankCode === 'cancelled' || error.bankCode === 'login' || error.bankCode === 'rate-limit') throw error;
+            }
+        }
+        var queue = needed.filter(function (question) { return !bankClusteredType(question.type) && !detailsById.has(question.id); });
+        var index = 0, done = 0;
         async function worker() {
             while (index < queue.length) {
                 var item = queue[index++];
@@ -4808,6 +4870,17 @@ return module.exports; } catch (unavailable) { return null; } })();
         var workers = [];
         for (var w = 0; w < (job.concurrency || 1); w++) workers.push(worker());
         await Promise.all(workers);
+        if (bankUncovered(needed, detailsById).some(function (question) { return bankClusteredType(question.type); })) {
+            bankStatus('正在读取整批作答…');
+            try {
+                var valid = await bankValidSubmissions(job, setId, examId);
+                var validDetails = bankSubmissionListDetails(valid);
+                if (!validDetails.length && !job.sampleResponse) job.sampleResponse = bankResponseKeys(valid, 0);
+                bankRememberDetails(validDetails, detailsById);
+            } catch (error) {
+                if (error.bankCode === 'cancelled' || error.bankCode === 'login' || error.bankCode === 'rate-limit') throw error;
+            }
+        }
     }
     function bankMergeRecords(previous, incoming) {
         var merged = new Map();
@@ -5714,11 +5787,11 @@ return module.exports; } catch (unavailable) { return null; } })();
         if(u.origin!=='https://pintia.cn' || u.username || u.password) return null;
         var path=u.pathname;
         var known=/^\/api\/problem-sets(?:\/\d+\/(?:exams|exam-problem-types|exam-problem-status|exam-problem-list|exam-problems(?:\/\d+)?))?$/.test(path) || /^\/api\/exams\/\d+\/problem-sets\/\d+\/problem-status$/.test(path);
-        var answerRead=/^\/api\/problem-sets\/\d{1,25}\/(?:last-submissions|submissions)$/.test(path) || /^\/api\/exams\/\d{1,25}\/problem-sets\/\d{1,25}\/submissions$/.test(path) || /^\/api\/(?:exams\/\d{1,25}\/)?submissions\/\d{1,25}$/.test(path);
+        var answerRead=/^\/api\/problem-sets\/\d{1,25}\/(?:last-submissions|submissions)$/.test(path) || /^\/api\/exams\/\d{1,25}\/problem-sets\/\d{1,25}\/(?:last-submissions|submissions)$/.test(path) || /^\/api\/(?:exams\/\d{1,25}\/)?submissions\/\d{1,25}$/.test(path) || path==='/api/valid-submissions' || /^\/api\/exams\/\d{1,25}\/valid-submissions$/.test(path);
         var structureOnly=false;
         if(answerRead){
             known=true;
-            structureOnly=!/\/last-submissions$/.test(path);
+            structureOnly=!/\/(?:last-submissions|valid-submissions)$/.test(path);
         }else if(!known){
             // Discovery is limited to fixed problem-related path words. No arbitrary
             // URL segments, account/auth endpoints, headers or response bodies.
